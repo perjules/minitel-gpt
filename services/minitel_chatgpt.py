@@ -53,6 +53,7 @@ try:  # Support both systemd's direct script and package imports in tests.
         terminal_link,
         terminal_scrolling,
         user_services,
+        vibe_terminal,
         videotex,
         waiting_tasks,
         yolo_terminal,
@@ -87,6 +88,7 @@ except ImportError:
         terminal_link,
         terminal_scrolling,
         user_services,
+        vibe_terminal,
         videotex,
         waiting_tasks,
         yolo_terminal,
@@ -1754,6 +1756,18 @@ def run_session(t):
                 if getattr(t, "view", None) is not None:
                     t.view.status(dial_notice)
                     t.view.input()
+                continue
+
+            if fixed.strip().upper().split()[:1] == ["VIBE"]:
+                if fixed.upper().strip() != "VIBE" or not dial_allowed:
+                    show_response(t, "Utilisez :VIBE seul depuis le chat.", language)
+                    continue
+                action = vibe_terminal.run(t, language)
+                if action == "logout":
+                    username = language = None
+                if action in ("sommaire", "logout", "timeout"):
+                    break
+                show_response(t, action, language)
                 continue
 
             if fixed.strip().upper() == "YOLO" and not (calc.mode or school_mode.mode or calculator_blocked(mail, memory)):

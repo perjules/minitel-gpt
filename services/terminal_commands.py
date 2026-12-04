@@ -59,7 +59,7 @@ HELP = (
     ": + ENVOI : prochaine saisie = commande\n"
     ":COMMANDE : execution directe\n"
     ":MAIL / :PRONOTE / :JOURNAL INTIME\n"
-    ":AIRZONE / :YOLO / :3615 / :CALC / :NOEL\n"
+    ":AIRZONE / :YOLO / :VIBE\n:3615 / :CALC / :NOEL\n"
     ":IMPRIMER / :MAJ / :I (INTELLIGENCE)\n"
     ":LOGOUT / :REBOOT / :SHUTDOWN\n"
     "Sans : = conversation. GUIDE = aide."

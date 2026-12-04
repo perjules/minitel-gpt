@@ -225,6 +225,19 @@ class View:
         self.draw()
         return self
 
+    def replace_document(self, text):
+        """Refresh a live document in place, retaining the editor and UART row cache."""
+        if text == self.text:
+            return
+        self.text = text
+        chat = rose_terminal.api()
+        lines = chat.wrap(chat.safe_display(text), self.geometry.columns)
+        height = self.geometry.content_rows
+        self.pages = [lines[i:i + height] for i in range(0, len(lines), height)] or [[]]
+        self.page = 0
+        self.seen.clear()
+        self.draw()
+
     def _blank_cache(self):
         self.cache = {row: (" " * self.geometry.width, False, 7, 0)
                       for row in range(1, self.geometry.rows + 1)}

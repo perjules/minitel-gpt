@@ -230,3 +230,25 @@ def save_prompt(level, text, revision, *, restore=False):
             overrides[str(level)] = text
         config_store.atomic_write(path, (json.dumps({'version': 1, 'prompts': overrides},
                                                    ensure_ascii=False, indent=2) + '\n').encode('utf-8'))
+
+
+def validate_vibe_aliases(data):
+    """Blank selects Vibe's own default. Never inherit a chat profile."""
+    if not isinstance(data, dict) or set(data) != {str(n) for n in LEVELS} or any(
+        not isinstance(v, str) or (v and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", v))
+        for v in data.values()
+    ):
+        raise ValueError("Alias VIBE invalides.")
+    return data
+
+
+def vibe_aliases():
+    path = controller.profiles_path.with_name("vibe-models.json")
+    if not path.exists():
+        return {str(n): "" for n in LEVELS}
+    return validate_vibe_aliases(json.loads(config_store.read_bytes(path)))
+
+
+def save_vibe_aliases(data):
+    path = controller.profiles_path.with_name("vibe-models.json")
+    config_store.atomic_write(path, (json.dumps(validate_vibe_aliases(data), indent=2) + "\n").encode())
