@@ -625,8 +625,7 @@ class MemorySession:
             lines.append(f"{index}. {opened}  {first[:40]}{'...' if len(first) > 40 else ''}")
         lines.append(":REPRENDRE n = reprendre. Seul = la plus recente."
                     if language != "en" else ":REPRENDRE n resumes one. Bare = most recent.")
-        return "
-".join(lines)
+        return "\n".join(lines)
 
     def _resume(self, session_id, language):
         try:
@@ -651,8 +650,7 @@ class MemorySession:
         lines.extend(f"{labels[message['role']]}: {message['content']}" for message in shown)
         lines.append("Poursuivez la conversation ci-dessous." if language != "en"
                      else "Continue the conversation below.")
-        return {"display": "
-".join(lines), "turn": None, "session_recall": True, "restore": restore}
+        return {"display": "\n".join(lines), "turn": None, "session_recall": True, "restore": restore}
 
     def handle(self, question, language="fr", timeout=60):
         try:
