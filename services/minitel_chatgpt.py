@@ -46,6 +46,8 @@ try:  # Support both systemd's direct script and package imports in tests.
         pronote,
         pronote_answers,
         pronote_mode,
+        recipe_console,
+        recipes,
         stream_sources,
         terminal_commands,
         terminal_diagnostics,
@@ -81,6 +83,8 @@ except ImportError:
         pronote,
         pronote_answers,
         pronote_mode,
+        recipe_console,
+        recipes,
         stream_sources,
         terminal_commands,
         terminal_diagnostics,
@@ -753,6 +757,33 @@ def prompt_recall_allowed(memory, mail, calc, school, printer, *, onboarding_act
                                           or mail.composition or mail.recipient_choices)))
 
 
+def _with_recipe_proposal(response, question, language, timeout):
+    """Attach at most one bounded recipe-extraction proposal to an ordinary answer.
+
+    The model never writes: the proposal is only a preview; Python inserts after
+    an explicit OUI in the terminal loop. Any extraction failure degrades to no
+    proposal so ordinary chat keeps working offline.
+    """
+    turn = response.get("turn")
+    if not turn or turn.get("private") or response.get("recipe_proposal"):
+        return response
+    answer = turn.get("content") or response.get("display") or ""
+    if not (recipes.recipe_keywords(question) or recipes.recipe_keywords(answer)):
+        return response
+    deadline = time.monotonic() + min(timeout, 25)
+    try:
+        extracted = recipes.Model(settings=lambda: (MISTRAL_KEY, MISTRAL_MODEL)).extract(
+            answer or question, language, deadline)
+    except memory_session.memory.MemoryProblem:
+        return response
+    response["recipe_proposal"] = {
+        "recipe": extracted,
+        "preview": (f"{extracted['title']} - {len(extracted['ingredients'])} ingredients, "
+                    f"{len(extracted['steps'])} etapes"),
+    }
+    return response
+
+
 def call_answer(system_prompt, history, language, options, knowledge,
                 mail=None, review_ticket=None, memory=None, calc=None, welcome_start=False,
                 intelligence_profile=None, intelligence_level=None, keyboard_mode=False, fixed_command=False):
@@ -776,6 +807,13 @@ def call_answer(system_prompt, history, language, options, knowledge,
         christmas = christmas_list.route(memory, question, settings=lambda: (MISTRAL_KEY, MISTRAL_MODEL), timeout=timeout)
         if christmas is not None:
             return christmas
+    if memory is not None and recipe_console.active(memory) is not None:
+        # An open recipe/shopping console captures bare input (OUI/NON, chef
+        # questions, navigation) before memory routing or the ordinary model.
+        recipe_response = recipe_console.route(memory, question, settings=lambda: (MISTRAL_KEY, MISTRAL_MODEL),
+                                               timeout=timeout, colon=False)
+        if recipe_response is not None:
+            return recipe_response
     if memory is not None and hasattr(memory, "begin_turn"):
         memory.begin_turn()
     if local and mail is not None and gmail_mail.enabled() and (gmail_mail.shortcut(question) or gmail_mail.literal_command(question)
@@ -863,17 +901,18 @@ def call_answer(system_prompt, history, language, options, knowledge,
             # Operational notices are not successful factual turns. Do not
             # display an unverified current answer as a successful lookup.
             return {"display": notice, "turn": None}
-        return {"display": pronote_answers.render(result, language) + (
+        return _with_recipe_proposal({"display": pronote_answers.render(result, language) + (
             "\n\nINTELLIGENCE : mode de secours" if result.get("intelligence_fallback") else ""), "turn": {
             "role": "assistant", "content": result["text"],
             "chunks": result["chunks"], "references": result["references"],
             **({"private": True} if result.get("private") else {}),
-        }}
+        }}, question, language, timeout)
     # Explicit rollback and other providers retain their existing adapters.
     system_prompt += "\n\n" + mistral_answers.RECALL_PRESENTATION
     plain_history = [{"role": turn["role"], "content": turn["content"]} for turn in pronote_answers.public_history(history)]
     answer = call_llm(system_prompt, plain_history)
-    return {"display": answer, "turn": {"role": "assistant", "content": answer}}
+    return _with_recipe_proposal({"display": answer, "turn": {"role": "assistant", "content": answer}},
+                                 question, language, timeout)
 
 
 def start_answer(system_prompt, history, language, options, knowledge,
@@ -994,7 +1033,8 @@ def safe_display(text):
     symbols = {"−": "-", "µ": "u", "μ": "u", "°": "deg", "±": "+/-",
                "≤": "<=", "≥": ">=", "≠": "!=", "×": "x", "÷": "/", "Ω": "ohm",
                "→": "->", "←": "<-", "↔": "<->", "⇒": "=>", "⇐": "<=",
-               "↑": "^", "↓": "v", "£": "GBP", "½": "1/2", "¼": "1/4", "¾": "3/4"}
+               "↑": "^", "↓": "v", "£": "GBP", "½": "1/2", "⅓": "1/3", "⅔": "2/3",
+               "¼": "1/4", "¾": "3/4"}
     output = []
     for char in unicodedata.normalize("NFC", text):
         if char not in "\n\t" and (ord(char) < 32 or ord(char) == 127):
@@ -1731,7 +1771,8 @@ def run_session(t):
             fixed = question if fixed_command else ''
             if fixed_command and getattr(t, "view", None) is not None:
                 word = fixed.upper()
-                if not school_mode.grade_view and word in {"SUITE", "SUIVANT", "PRECEDENT"}:
+                if (not school_mode.grade_view and not recipe_console.nav_active(memory)
+                        and word in {"SUITE", "SUIVANT", "PRECEDENT"}):
                     t.view.move(-1 if word == "PRECEDENT" else 1)
                     continue
                 link = terminal_display.terminal_qr.command(fixed)
@@ -2188,6 +2229,7 @@ def run_session(t):
                        "onboarding" if response and response.get("onboarding") else
                        "theatre" if response and response.get("calculator") else
                        "memory" if response and response.get("memory") else
+                       "recipe" if response and (response.get("recipe") or response.get("shopping")) else
                        "gmail" if response and (response.get("gmail") or response.get("review_ticket")) else "chat")
             if not private_question and not (response and (response.get("turn") or {}).get("private")):
                 memory.record("user", question, channel)
@@ -2217,6 +2259,13 @@ def run_session(t):
                 # the last. Reuse mail's reader instead of trapping input in SUITE-only paging.
                 queued_question, result = terminal_documents.read(
                     t, answer, language, title="3615 IA / NOEL" if response.get("christmas") else "3615 IA / MEMOIRE")
+            elif response and (response.get("recipe") or response.get("shopping")):
+                # Recipe walk-through and shopping consoles; the step view maps
+                # SUITE/RETOUR to step navigation instead of paging.
+                queued_question, result = terminal_documents.read(
+                    t, answer, language,
+                    title="3615 IA / COURSES" if response.get("shopping") else "3615 IA / RECETTES",
+                    navigation_mode=bool(response.get("recipe_nav")))
             else:
                 result = (show_calculator_scene(t, response["scene"], language)
                           if response and response.get("scene") else
@@ -2238,6 +2287,19 @@ def run_session(t):
 
             if queued_question is not None:
                 continue
+
+            if response is not None and response.get("recipe_proposal") and memory is not None:
+                # Chat recipe proposal: the model only extracted; Python writes
+                # after an explicit literal OUI. NON (or anything else) continues.
+                proposal = response["recipe_proposal"]
+                show_response(t, safe_display(proposal["preview"] + "\n\nENREGISTRER CETTE RECETTE ? OUI/NON"), language)
+                confirmation, confirm_action = read_question(t)
+                if confirm_action == "envoi" and (confirmation or "").strip().upper() == "OUI":
+                    try:
+                        recipe_console.save_proposal(memory, proposal["recipe"])
+                        show_response(t, safe_display("Recette enregistree dans le registre."), language)
+                    except memory_session.memory.MemoryProblem as error:
+                        show_response(t, safe_display(str(error)), language)
 
             if mail is not None and response and response.get("review_ticket"):
                 review_ticket = response["review_ticket"]
