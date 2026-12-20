@@ -141,3 +141,28 @@ route (CSRF, optional PIN, no admin login). Run all checks in
 recipe from chat, walk the steps, `:POUR 6`, ask for a substitution, `:ACHETER` →
 `:COURSES`, open `/courses` on a phone over the tailnet, confirm the Maintenance
 counts, and confirm no recipe text enters automatic learning.
+
+## Déploiement — 21 décembre 2026
+
+- Branche source : `develop`, cible déployée
+  `4b21bf720796d4181115bf43331486bc783da1bd` (PR #11 fusionnée).
+- Révision précédemment déployée :
+  `86aeb1dc860b82a82063b5cd15e05d4c08d5ff97` (active avant mise à jour, conservée
+  comme cible de rollback).
+- Mise à jour déclenchée depuis la console admin (Maintenance → Mise à jour) ;
+  `deployment.json` passé à `phase: "ready"` sur `4b21bf7…` ; `runtime.json` :
+  active `4b21bf7…`, previous `86aeb1dc…`.
+- Migration schéma 3→4 observée automatiquement au premier accès à la base :
+  `memory_schema.version = 4`, tables `recipes` et `shopping_items` présentes,
+  sauvegarde `users.before-v4.sqlite3` créée (0600, sans écraser l'ancien).
+- Vérifications : `GET /courses` → 200 (`MINITEL_COURSES_PIN` non défini, page
+  ouverte sur le tailnet comme la console admin), `minitel-chatgpt` et `admin-ui`
+  actifs.
+- Suite hors-ligne re-jouée sur ce SHA depuis le Pi : 1953 tests passent ; les 20
+  échecs `test_real_power_dispatch_*` sont un artefact de l'hôte (détection de
+  `/var/lib/minitel-gpt/runtime.json` sur le mainframe) — la suite est verte
+  (1967 tests) hors Pi sur ce même SHA.
+- Rollback : `sudo /usr/local/sbin/minitel-runtime rollback` (cible `86aeb1dc…`) ;
+  ne rétrograde pas les données ni le schéma 4.
+- Validation physique Minitel, téléphone tailnet et qualité modèle réel : différée
+  au propriétaire (voir Validation ci-dessus).
