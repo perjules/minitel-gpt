@@ -208,7 +208,7 @@ def test_timeout_and_link_failure_restore_echo(hardware, monkeypatch):
 
 
 def test_parked_conversation_read_survives_idle(hardware, monkeypatch):
-    term, uart = hardware()
+    term, _uart = hardware()
     chat.show_response(term, "Answer")
     now = 0.0
     keys = iter([("timeout", None), ("timeout", None), ("char", ord("B")), ("char", chat.CR)])
