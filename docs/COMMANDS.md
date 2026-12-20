@@ -12,8 +12,18 @@ commands produce a local message; they must never fall through to general chat.
 The pending state belongs to the current console and is discarded on exit/reset.
 
 Use `:AIDE` for the main command overview. Common entries are `:MAIL`, `:PRONOTE`,
-`:JOURNAL INTIME`, `:AIRZONE`, `:3615`, `:CALC`, `:NOEL`, `:MAJ`, `:IMPRIMER`,
-`:SOMMAIRE`, `:SESSIONS`, `:REPRENDRE`, `:LOGOUT` and `:INTELLIGENCE 11` (or `:I 11`; `:I` shows the current level). Availability depends on installed/configured services.
+`:JOURNAL INTIME`, `:AIRZONE`, `:3615`, `:CALC`, `:NOEL`, `:RECETTES`, `:RECETTE n`,
+`:COURSES`, `:MAJ`, `:IMPRIMER`, `:SOMMAIRE`, `:SESSIONS`, `:REPRENDRE`, `:LOGOUT`
+and `:INTELLIGENCE 11` (or `:I 11`; `:I` shows the current level). Availability depends on installed/configured services.
+
+`:RECETTES` lists the household recipe register; `:RECETTE n` opens one for a
+step-by-step walk-through (`SUITE`/`RETOUR` navigate steps, `:POUR k` scales
+quantities, typed text asks the chef, `:ENREGISTRER` saves a working copy,
+`:ACHETER` sends ingredients to the list). `:COURSES` opens the shared household
+shopping list (`AJOUTE <texte>`, a number toggles bought, `<n> SUPPRIME` removes,
+`VIDER` clears after `OUI`). The same list is mirrored on the phone-friendly
+`/courses` web page over the tailnet. See [RECIPES.md](RECIPES.md). Recipe
+commands and recipe intent are dispatched before the memory console.
 
 `:SESSIONS` lists the current profile's recent closed conversations with a number,
 date and first question. `:REPRENDRE n` resumes one; bare `:REPRENDRE` resumes the

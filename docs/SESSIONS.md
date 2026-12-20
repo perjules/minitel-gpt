@@ -15,7 +15,9 @@ form or selecting a name does not create an empty transcript.
 Messages contain visible user/assistant text, role, channel, timestamp, request
 ID, learning status and normalized web references (title/URL only). Ordinary chat,
 welcome exchanges, explicit memory commands and ordinary calculator theatre/events
-are recorded. Configured/detectable secrets are redacted; this is not a guarantee
+are recorded. Recipe-register and shopping-console exchanges are recorded on a
+dedicated `recipe` channel (see [RECIPES.md](RECIPES.md)); like other non-`chat`
+channels they are excluded from automatic learning. Configured/detectable secrets are redacted; this is not a guarantee
 of recognizing every arbitrary secret someone types.
 
 - Gmail retains its existing profile JSONL archive, outside the session tables.
@@ -161,7 +163,9 @@ databases start at schema 3. A schema-1 database first follows the existing shar
 migration and preserves its separate pre-sharing backup.
 
 Older code limited to memory schema 2 refuses schema 3; code rollback does not
-downgrade data. Follow [RUNTIME.md](RUNTIME.md): stop both services, preserve the
+downgrade data. Schema **3 → 4** later added the recipe register and household
+shopping list tables (`recipes`, `shopping_items`) with their own
+`users.before-v4.sqlite3` backup; see [RECIPES.md](RECIPES.md). Follow [RUNTIME.md](RUNTIME.md): stop both services, preserve the
 current complete data directory/SQLite sidecars, and restore a verified compatible
 backup with compatible code. Restoring a full DB also reverts all users, grants
 and later writes. Do not drop the new tables/column on a live installation.
