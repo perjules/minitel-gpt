@@ -207,6 +207,25 @@ def test_timeout_and_link_failure_restore_echo(hardware, monkeypatch):
     assert uart.routes == before
 
 
+def test_parked_conversation_read_survives_idle(hardware, monkeypatch):
+    term, uart = hardware()
+    chat.show_response(term, "Answer")
+    now = 0.0
+    keys = iter([("timeout", None), ("timeout", None), ("char", ord("B")), ("char", chat.CR)])
+
+    def read_key(wait):
+        nonlocal now
+        kind, code = next(keys)
+        now += (chat.IDLE_TIMEOUT + 10) if kind == "timeout" else wait
+        return kind, code
+
+    with monkeypatch.context() as clock:
+        clock.setattr(display.time, "monotonic", lambda: now)
+        clock.setattr(term, "read_key", read_key)
+        # The conversation editor re-arms the idle deadline: draft and screen survive.
+        assert chat.read_question(term, park=True) == ("B", "envoi")
+
+
 def test_next_result_clears_dense_page_and_erases_submitted_input(hardware):
     term, uart = hardware(submitted("MAIL"))
     chat.show_response(term, long_answer())
