@@ -13,7 +13,15 @@ The pending state belongs to the current console and is discarded on exit/reset.
 
 Use `:AIDE` for the main command overview. Common entries are `:MAIL`, `:PRONOTE`,
 `:JOURNAL INTIME`, `:AIRZONE`, `:3615`, `:CALC`, `:NOEL`, `:MAJ`, `:IMPRIMER`,
-`:SOMMAIRE`, `:LOGOUT` and `:INTELLIGENCE 11` (or `:I 11`; `:I` shows the current level). Availability depends on installed/configured services.
+`:SOMMAIRE`, `:SESSIONS`, `:REPRENDRE`, `:LOGOUT` and `:INTELLIGENCE 11` (or `:I 11`; `:I` shows the current level). Availability depends on installed/configured services.
+
+`:SESSIONS` lists the current profile's recent closed conversations with a number,
+date and first question. `:REPRENDRE n` resumes one; bare `:REPRENDRE` resumes the
+most recent. The archived transcript is displayed page by page and its ordinary
+chat turns are restored as conversation context. The old session is never
+modified and the conversation continues under a new session ID. Only the
+profile's own sessions are listed, and recalled text never enters automatic
+learning.
 
 Inside a console, prefix its commands too: `:LIRE 2`, `:ENVOYER`, `:NOTES`,
 `:ENREGISTRER`, `:QUITTER`. Shortcuts put the colon first: `:T texte`, `:M corrections`,

@@ -2132,6 +2132,9 @@ def run_session(t):
                     answer = response["display"]
                     if response["turn"] is not None:
                         history = mistral_answers.bound_history(candidate + [response["turn"]])
+                    elif response.get("restore"):
+                        # :REPRENDRE restores the previous ordinary chat turns as context.
+                        history = mistral_answers.bound_history(response["restore"])
 
             if response is not None and response.get("yolo_proposal"):
                 action = yolo_terminal.run(t, language, initial=response["yolo_proposal"])
@@ -2181,7 +2184,8 @@ def run_session(t):
                 answer += "\n\n" + warning
             if response and response.get("onboarding"):
                 private_question = False  # Voluntary profile answers, not PRONOTE records.
-            channel = ("onboarding" if response and response.get("onboarding") else
+            channel = ("session" if response and response.get("session_recall") else
+                       "onboarding" if response and response.get("onboarding") else
                        "theatre" if response and response.get("calculator") else
                        "memory" if response and response.get("memory") else
                        "gmail" if response and (response.get("gmail") or response.get("review_ticket")) else "chat")
@@ -2189,7 +2193,8 @@ def run_session(t):
                 memory.record("user", question, channel)
             if response and response.get("calculator"):
                 memory.record("assistant", answer, channel, factual=response.get("factual"))
-            elif not (response and (response.get("turn") or {}).get("private")):
+            elif not (response and ((response.get("turn") or {}).get("private") or response.get("session_recall"))):
+                # Recalled transcripts stay out of the new session's archive.
                 memory.record("assistant", answer, channel, references=(response.get("turn") or {}).get("references", ()) if response else ())
             # Only completed ordinary chat turns enter recall. Feature inputs,
             # secrets, private records and queued document commands never do.

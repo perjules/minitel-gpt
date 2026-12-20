@@ -198,6 +198,7 @@ class MemorySession:
         self.last_answer = ""
         self.recent = []
         self.warning = ""
+        self._recall_choices = {}
         self.store = store
         try:
             self.store = store or memory.MemoryStore(root)
@@ -584,6 +585,74 @@ class MemorySession:
                else "\n\nMémoire du foyer activée. DESACTIVER MEMOIRE pour verrouiller." if self.user.id == 1
                else "\n\nCorrigez, retirez ou terminez un élément en mots.")
         )
+
+    def recall_command(self, text, language="fr"):
+        """:SESSIONS / :REPRENDRE list and resume this profile's own closed chats."""
+        try:
+            with self.lock:
+                self.active()
+            if self.store is None or self.journal is None:
+                raise memory.MemoryProblem("Archives de conversation indisponibles.")
+            word = " ".join(text.strip().upper().split())
+            if word == "SESSIONS":
+                return {"display": self._sessions_list(language), "turn": None, "session_recall": True}
+            if word == "REPRENDRE" or word.startswith("REPRENDRE "):
+                argument = word.partition(" ")[2] if " " in word else ""
+                if argument and (not argument.isdigit() or argument not in self._recall_choices):
+                    return {"display": self._sessions_hint(language), "turn": None, "session_recall": True}
+                session_id = self._recall_choices.get(argument) if argument else None
+                return self._resume(session_id, language)
+        except memory.MemoryProblem as error:
+            return {"display": str(error), "turn": None, "session_recall": True}
+        return {"display": "Commande inconnue. Utilisez :AIDE.", "turn": None, "session_recall": True}
+
+    def _sessions_hint(self, language):
+        if language == "en":
+            return "Unknown session number. :SESSIONS lists your conversations."
+        return "Numero de session inconnu. :SESSIONS affiche vos conversations."
+
+    def _sessions_list(self, language):
+        rows = conversation_store.list_closed_sessions(self.store, self.user.id, limit=8)
+        self._recall_choices = {str(index): row["id"] for index, row in enumerate(rows, 1)}
+        if not rows:
+            return ("No archived conversation yet. Sessions close on SOMMAIRE or LOGOUT."
+                    if language == "en" else
+                    "Aucune conversation archivee. Les sessions se ferment a SOMMAIRE ou LOGOUT.")
+        lines = ["PREVIOUS SESSIONS" if language == "en" else "SESSIONS PRECEDENTES"]
+        for index, row in enumerate(rows, 1):
+            opened = (row["opened_at"] or "")[:16].replace("T", " ")
+            first = " ".join((row["first_question"] or "").split()) or "(vide)"
+            lines.append(f"{index}. {opened}  {first[:40]}{'...' if len(first) > 40 else ''}")
+        lines.append(":REPRENDRE n = reprendre. Seul = la plus recente."
+                    if language != "en" else ":REPRENDRE n resumes one. Bare = most recent.")
+        return "
+".join(lines)
+
+    def _resume(self, session_id, language):
+        try:
+            if session_id is None:
+                rows = conversation_store.list_closed_sessions(self.store, self.user.id, limit=1)
+                if not rows:
+                    return {"display": self._sessions_list(language), "turn": None, "session_recall": True}
+                session_id = rows[0]["id"]
+            restore = conversation_store.replay(self.store, self.user.id, session_id, limit=40)
+        except KeyError:
+            return {"display": self._sessions_hint(language), "turn": None, "session_recall": True}
+        if not restore:
+            return {"display": self._sessions_hint(language), "turn": None, "session_recall": True}
+        labels = {"user": "YOU" if language == "en" else "VOUS", "assistant": "IA"}
+        shown = restore[-10:]
+        skipped = len(restore) - len(shown)
+        header = "SESSION RESUMED" if language == "en" else "REPRISE DE SESSION"
+        if skipped:
+            header += (f" ({skipped} messages plus anciens)" if language != "en"
+                       else f" ({skipped} older messages)")
+        lines = [header]
+        lines.extend(f"{labels[message['role']]}: {message['content']}" for message in shown)
+        lines.append("Poursuivez la conversation ci-dessous." if language != "en"
+                     else "Continue the conversation below.")
+        return {"display": "
+".join(lines), "turn": None, "session_recall": True, "restore": restore}
 
     def handle(self, question, language="fr", timeout=60):
         try:

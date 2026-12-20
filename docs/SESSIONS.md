@@ -29,7 +29,7 @@ of recognizing every arbitrary secret someone types.
 - If the provider unexpectedly routes an ordinary request to a private school
   tool, its provisional input is removed and its private answer is not recorded.
 
-SOMMAIRE, LOGOUT, idle timeout and terminal disconnect close the session. The next
+SOMMAIRE, LOGOUT and terminal disconnect close the session. The next
 conversation gets a new archive ID. A process killed before cleanup leaves an open
 row; next activity recovers a dead writer as interrupted, closing at its last
 activity. A live writer in another frontend is not closed by this recovery.
@@ -129,6 +129,23 @@ session/message IDs, retires old live sessions, transfers import checkpoints wit
 the copied JSONL filenames and fences both old profile instances. Destination
 welcome status and integration permissions retain their existing precedence.
 
+## Resuming a conversation
+
+The conversation editor no longer resets on idle: the current conversation, its
+screen and a half-typed draft stay in place until SOMMAIRE or LOGOUT. Idle
+timeouts still apply to pre-conversation screens (profile/language selection,
+household-memory unlock, power-on wake).
+
+`:SESSIONS` lists the profile's own recent closed conversations with a number,
+date and first question. `:REPRENDRE n` resumes that conversation; bare
+`:REPRENDRE` resumes the most recent one. Resuming shows the archived ordinary
+chat turns and restores them as context for the next exchanges. It never edits
+the old session: the transcript is immutable and the conversation continues
+under a new session ID. Only `chat`-channel turns are restored; memory commands,
+onboarding, theatre and session events stay where they were recorded, and
+recalled text never enters automatic learning. Users only ever see their own
+sessions.
+
 ## Migration and recovery
 
 Memory schema **2 → 3** adds `conversation_sessions`, `conversation_messages`,
@@ -154,7 +171,7 @@ and later writes. Do not drop the new tables/column on a live installation.
 Offline tests use synthetic profiles, temporary databases and mocked providers.
 They cover migration/backup, ownership, input before failure, deduplication,
 periodic/closing extraction, barriers, backlog refill, citations, retention,
-resumable/private-safe import, gated administration, deletion and merges. Run all
+resumable/private-safe import, session recall, gated administration, deletion and merges. Run all
 checks in [TESTING.md](TESTING.md). Physical Pi/Minitel validation remains separate:
-check SOMMAIRE/logout/disconnect, reopen history in Maintenance, and confirm that
+check SOMMAIRE/logout/disconnect, idle-parked conversation survival, :SESSIONS/:REPRENDRE recall, reopen history in Maintenance, and confirm that
 normal chat, onboarding, mail, school, journal and Rose still behave on hardware.
