@@ -60,6 +60,7 @@ HELP = (
     ":COMMANDE : execution directe\n"
     ":MAIL / :PRONOTE / :JOURNAL INTIME\n"
     ":AIRZONE / :YOLO / :VIBE\n:3615 / :CALC / :NOEL\n:SESSIONS / :REPRENDRE\n"
+    ":RECETTES / :RECETTE n / :COURSES\n"
     ":IMPRIMER / :MAJ / :I (INTELLIGENCE)\n"
     ":LOGOUT / :REBOOT / :SHUTDOWN\n"
     "Sans : = conversation. GUIDE = aide."
@@ -79,7 +80,7 @@ def prompt(term, pending):
 
 def execute(text, language, timeout, mail, ticket, memory, calc, *, generate=None):
     """Dispatch only named commands; never fall through to general conversation."""
-    from . import christmas_list, gmail_mail
+    from . import christmas_list, gmail_mail, recipe_console
 
     def result(display, **extra):
         return {"display": display, "turn": None, **extra}
@@ -103,6 +104,9 @@ def execute(text, language, timeout, mail, ticket, memory, calc, *, generate=Non
         return christmas_list.route(memory, text, timeout=timeout) or result(UNKNOWN)
     if calc is not None and (word == "CALC" or word.startswith("CALC ") or calc.mode):
         return calc.handle(text, language, generate=generate) or result(UNKNOWN)
+    if memory is not None and (recipe_console.command(text) or recipe_console.active(memory) is not None):
+        # Recipe register and shopping consoles outrank the memory console.
+        return recipe_console.route(memory, text, timeout=timeout, colon=True) or result(UNKNOWN)
     if memory is not None and re.match(r"^(?:SESSIONS|REPRENDRE)(?:\s|$)", word):
         return memory.recall_command(text, language)
     if memory is not None and re.match(

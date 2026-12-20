@@ -16,7 +16,7 @@ except ImportError:
     import memory_database as sql
     import persistent_memory as memory
 
-CHANNELS = {"chat", "memory", "onboarding", "theatre", "session"}
+CHANNELS = {"chat", "memory", "onboarding", "theatre", "session", "recipe"}
 PAGE_SIZE = 40
 IMPORT_LINES = 100
 IMPORT_BYTES = 128 * 1024

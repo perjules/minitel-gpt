@@ -14,7 +14,7 @@ except ImportError:
     import persistent_memory as memory
     from gmail_auth import GmailError
 
-SQL_MEMORY_SCHEMA = 3
+SQL_MEMORY_SCHEMA = 4
 
 
 def backup_before_sharing(store):
@@ -88,7 +88,7 @@ def connection(store):
                 if "shared_hash" not in {r[1] for r in db.execute("PRAGMA table_info(memory_items)")}:
                     db.execute("ALTER TABLE memory_items ADD COLUMN shared_hash TEXT")
                 db.execute("UPDATE memory_schema SET version=2")
-            elif version[0] not in {2, SQL_MEMORY_SCHEMA}:
+            elif version[0] not in {2, 3, SQL_MEMORY_SCHEMA}:
                 raise memory.MemoryProblem(
                     "Version de mémoire SQL non prise en charge."
                 )
@@ -104,6 +104,20 @@ def connection(store):
                     db.execute("ALTER TABLE memory_events ADD COLUMN message_id INTEGER REFERENCES conversation_messages(id) ON DELETE CASCADE")
                 db.execute("CREATE UNIQUE INDEX IF NOT EXISTS memory_event_message ON memory_events(message_id) WHERE message_id IS NOT NULL")
                 db.execute("UPDATE memory_schema SET version=3")
+            if db.execute("SELECT version FROM memory_schema").fetchone()[0] == 3:
+                if not fresh:
+                    backup_database(store, "users.before-v4.sqlite3")
+                db.execute("""CREATE TABLE IF NOT EXISTS recipes(
+ id TEXT PRIMARY KEY,owner_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ title TEXT NOT NULL,servings INTEGER,ingredients_json TEXT NOT NULL DEFAULT '[]',
+ material_json TEXT NOT NULL DEFAULT '[]',steps_json TEXT NOT NULL DEFAULT '[]',
+ sources_json TEXT NOT NULL DEFAULT '[]',created_at TEXT NOT NULL,updated_at TEXT NOT NULL,
+ status TEXT NOT NULL DEFAULT 'active')""")
+                db.execute("""CREATE TABLE IF NOT EXISTS shopping_items(
+ id INTEGER PRIMARY KEY AUTOINCREMENT,label TEXT NOT NULL,quantity TEXT,note TEXT,
+ added_by INTEGER REFERENCES users(id) ON DELETE SET NULL,added_at TEXT NOT NULL,
+ checked_by INTEGER REFERENCES users(id) ON DELETE SET NULL,checked_at TEXT,cleared_at TEXT)""")
+                db.execute("UPDATE memory_schema SET version=4")
             yield db
     except (GmailError, sqlite3.Error, OSError):
         raise memory.MemoryProblem(

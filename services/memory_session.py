@@ -62,9 +62,12 @@ def shared_request(question):
 
 
 def explicit_request(question):
+    # Bare "recette" is deliberately absent: recipe intent is handled by the
+    # recipe register/proposal harness, not pre-classified as a memory request.
+    # Explicit "enregistre/garde/save ... recette" still matches via the verbs.
     return bool(
         re.search(
-            r"memoire|liste|tache|preference|retiens|souviens|oublie|remember|forget|saved|recette|"
+            r"memoire|liste|tache|preference|retiens|souviens|oublie|remember|forget|saved|"
             r"\b(?:memoriser?|enregistrer?|save|store)\b",
             memory.normalized(question),
         )
