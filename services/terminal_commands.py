@@ -59,7 +59,7 @@ HELP = (
     ": + ENVOI : prochaine saisie = commande\n"
     ":COMMANDE : execution directe\n"
     ":MAIL / :PRONOTE / :JOURNAL INTIME\n"
-    ":AIRZONE / :YOLO / :VIBE\n:3615 / :CALC / :NOEL\n"
+    ":AIRZONE / :YOLO / :VIBE\n:3615 / :CALC / :NOEL\n:SESSIONS / :REPRENDRE\n"
     ":IMPRIMER / :MAJ / :I (INTELLIGENCE)\n"
     ":LOGOUT / :REBOOT / :SHUTDOWN\n"
     "Sans : = conversation. GUIDE = aide."
@@ -103,6 +103,8 @@ def execute(text, language, timeout, mail, ticket, memory, calc, *, generate=Non
         return christmas_list.route(memory, text, timeout=timeout) or result(UNKNOWN)
     if calc is not None and (word == "CALC" or word.startswith("CALC ") or calc.mode):
         return calc.handle(text, language, generate=generate) or result(UNKNOWN)
+    if memory is not None and re.match(r"^(?:SESSIONS|REPRENDRE)(?:\s|$)", word):
+        return memory.recall_command(text, language)
     if memory is not None and re.match(
             r"^(?:RETIENS|SOUVIENS-TOI|OUBLIE|MEMOIRE|NOTE|NOTES|LISTE|TACHE|TACHES)(?:\s|$)", word):
         return memory.handle(text, language, timeout)

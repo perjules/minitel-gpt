@@ -152,6 +152,40 @@ def read_session(store, user_id, session_id, after=0, limit=PAGE_SIZE):
     return dict(row), messages
 
 
+def list_closed_sessions(store, user_id, limit=8):
+    """Own closed or interrupted sessions that actually contain ordinary chat."""
+    with sql.connection(store) as db:
+        rows = db.execute(
+            """SELECT c.id,c.opened_at,c.status,
+                      (SELECT m.text FROM conversation_messages m
+                       WHERE m.session_id=c.id AND m.role='user' AND m.channel='chat'
+                       ORDER BY m.id LIMIT 1) AS first_question
+               FROM conversation_sessions c
+               WHERE c.user_id=? AND c.status!='open'
+                 AND EXISTS (SELECT 1 FROM conversation_messages m
+                             WHERE m.session_id=c.id AND m.channel='chat'
+                               AND m.role IN ('user','assistant'))
+               ORDER BY c.closed_at DESC,c.opened_at DESC,c.id DESC
+               LIMIT ?""",
+            (user_id, max(1, min(limit, 50)))).fetchall()
+    return [dict(row) for row in rows]
+
+
+def replay(store, user_id, session_id, limit=40):
+    """Ordered ordinary chat turns of one own session, for context restore."""
+    with sql.connection(store) as db:
+        row = db.execute("SELECT id FROM conversation_sessions WHERE id=? AND user_id=?",
+                         (session_id, user_id)).fetchone()
+        if row is None:
+            raise KeyError(session_id)
+        rows = db.execute(
+            """SELECT role,text FROM conversation_messages
+               WHERE session_id=? AND channel='chat' AND role IN ('user','assistant')
+               ORDER BY id DESC LIMIT ?""",
+            (session_id, max(1, min(limit, 100)))).fetchall()
+    return [{"role": row["role"], "content": row["text"]} for row in reversed(rows)]
+
+
 def delete_session(store, user_id, session_id):
     with sql.connection(store) as db:
         row = db.execute("SELECT status FROM conversation_sessions WHERE id=? AND user_id=?", (session_id, user_id)).fetchone()

@@ -1436,11 +1436,12 @@ def terminal_memory_unlock(t, selected):
                     "DESACTIVER MEMOIRE ou SOMMAIRE pour verrouiller. Apprentissage automatique désactivé.")
 
 
-def read_question(t: Term, allow_empty=False, calculator_mode=False, navigation_mode=False, *, recall=False):
+def read_question(t: Term, allow_empty=False, calculator_mode=False, navigation_mode=False, *, recall=False,
+                  park=False):
     if getattr(t, "view", None) is not None:
         try:
             return t.view.read(allow_empty=allow_empty, calculator_mode=calculator_mode,
-                               navigation_mode=navigation_mode, recall=recall)
+                               navigation_mode=navigation_mode, recall=recall, park=park)
         except rose_terminal.EchoUnavailable:
             # Older/unknown firmware: preserve public conversation with the
             # original local-echo editor. Private readers still fail closed.
@@ -1451,8 +1452,10 @@ def read_question(t: Term, allow_empty=False, calculator_mode=False, navigation_
     return read_question_legacy(t, allow_empty, calculator_mode, navigation_mode)
 
 
-def read_question_legacy(t: Term, allow_empty=False, calculator_mode=False, navigation_mode=False):
-    """Lit une question. Retourne (texte, 'envoi') / (None,'sommaire') / (None,'timeout')."""
+def read_question_legacy(t: Term, allow_empty=False, calculator_mode=False, navigation_mode=False, park=False):
+    """Lit une question. Retourne (texte, 'envoi') / (None,'sommaire') / (None,'timeout').
+
+    park=True re-arme le delai d'inactivite au lieu d'abandonner la saisie."""
     t.w(FG_GREEN)
     t.w("> ")
     buf = []
@@ -1461,6 +1464,8 @@ def read_question_legacy(t: Term, allow_empty=False, calculator_mode=False, navi
     while True:
         kind, code = t.read_key(IDLE_TIMEOUT)
         if kind == 'timeout':
+            if park:
+                continue
             return None, 'timeout'
         submitted = kind == 'fn' and code == K_ENVOI or kind == 'char' and code in (CR, LF)
         if overflow and submitted:
@@ -1711,8 +1716,11 @@ def run_session(t):
             else:
                 recall_eligible = prompt_recall_allowed(memory, mail, calc, school_mode, printer,
                                                         onboarding_active=onboarding_active)
+                # The conversation never resets on idle: screen, draft and history
+                # survive until SOMMAIRE, LOGOUT or a disconnect ends the session.
                 question, action = read_question(t, calculator_mode=calc.mode or school_mode.mode,
-                                                 navigation_mode=school_mode.grade_view, recall=recall_eligible)
+                                                 navigation_mode=school_mode.grade_view, recall=recall_eligible,
+                                                 park=True)
             fixed_command = False
             if action == 'envoi':
                 kind, question = command_input.submit(question or '')
@@ -2124,6 +2132,9 @@ def run_session(t):
                     answer = response["display"]
                     if response["turn"] is not None:
                         history = mistral_answers.bound_history(candidate + [response["turn"]])
+                    elif response.get("restore"):
+                        # :REPRENDRE restores the previous ordinary chat turns as context.
+                        history = mistral_answers.bound_history(response["restore"])
 
             if response is not None and response.get("yolo_proposal"):
                 action = yolo_terminal.run(t, language, initial=response["yolo_proposal"])
@@ -2173,7 +2184,8 @@ def run_session(t):
                 answer += "\n\n" + warning
             if response and response.get("onboarding"):
                 private_question = False  # Voluntary profile answers, not PRONOTE records.
-            channel = ("onboarding" if response and response.get("onboarding") else
+            channel = ("session" if response and response.get("session_recall") else
+                       "onboarding" if response and response.get("onboarding") else
                        "theatre" if response and response.get("calculator") else
                        "memory" if response and response.get("memory") else
                        "gmail" if response and (response.get("gmail") or response.get("review_ticket")) else "chat")
@@ -2181,7 +2193,8 @@ def run_session(t):
                 memory.record("user", question, channel)
             if response and response.get("calculator"):
                 memory.record("assistant", answer, channel, factual=response.get("factual"))
-            elif not (response and (response.get("turn") or {}).get("private")):
+            elif not (response and ((response.get("turn") or {}).get("private") or response.get("session_recall"))):
+                # Recalled transcripts stay out of the new session's archive.
                 memory.record("assistant", answer, channel, references=(response.get("turn") or {}).get("references", ()) if response else ())
             # Only completed ordinary chat turns enter recall. Feature inputs,
             # secrets, private records and queued document commands never do.

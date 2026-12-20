@@ -438,17 +438,19 @@ class View:
         self.term.w(b"\x11")
 
     def read(self, *, allow_empty=False, calculator_mode=False, navigation_mode=False,
-             touch=None, echo=False, recall=False, idle=None):
+             touch=None, echo=False, recall=False, idle=None, park=False):
         """Own the editor only while receiving input; always restore echo on exit.
 
         echo=True is for the journal, whose outer password/session guard already
         keeps hardware echo disabled. It must not be re-enabled by an inner reader.
+        park=True (conversation editor) re-arms the idle deadline instead of
+        returning "timeout": draft, screen and history survive until SOMMAIRE.
         """
         context = nullcontext() if echo else rose_terminal.hidden_echo(self.term)
         with context:
-            return self._read(allow_empty, calculator_mode, navigation_mode, touch, recall, idle)
+            return self._read(allow_empty, calculator_mode, navigation_mode, touch, recall, idle, park)
 
-    def _read(self, allow_empty, calculator_mode, navigation_mode, touch, recall, idle=None):
+    def _read(self, allow_empty, calculator_mode, navigation_mode, touch, recall, idle=None, park=False):
         chat = rose_terminal.api()
         self.feature_navigation = ("zones" if navigation_mode == "zones" else
                                    "grades" if navigation_mode else "exit" if calculator_mode else False)
@@ -468,6 +470,9 @@ class View:
             # The ADC worker must never write to the terminal itself.
             remaining = idle_deadline - time.monotonic()
             if self.check is None and remaining <= 0:
+                if park:
+                    idle_deadline = time.monotonic() + chat.IDLE_TIMEOUT
+                    continue
                 return None, "timeout"
             kind, code = self.term.read_key(
                 0.2 if self.check is not None else min(0.2, remaining))
@@ -480,7 +485,7 @@ class View:
                     # Status painting moves the cursor; preserve an in-progress draft.
                     self.input()
             if kind == "timeout":
-                if self.check is not None or time.monotonic() < idle_deadline:
+                if self.check is not None or park or time.monotonic() < idle_deadline:
                     continue
                 return None, "timeout"
             idle_deadline = time.monotonic() + chat.IDLE_TIMEOUT
