@@ -189,8 +189,17 @@ def test_timeout_and_link_failure_restore_echo(hardware, monkeypatch):
     term, uart = hardware()
     before = dict(uart.routes)
     chat.show_response(term, "Answer")
-    monkeypatch.setattr(term, "read_key", Mock(return_value=("timeout", None)))
-    assert chat.read_question(term) == (None, "timeout")
+    now = 0.0
+
+    def time_out(wait):
+        nonlocal now
+        now += wait
+        return "timeout", None
+
+    with monkeypatch.context() as clock:
+        clock.setattr(display.time, "monotonic", lambda: now)
+        clock.setattr(term, "read_key", time_out)
+        assert chat.read_question(term) == (None, "timeout")
     assert uart.routes == before
     monkeypatch.setattr(term, "read_key", Mock(side_effect=EndOfInput))
     with pytest.raises(EndOfInput):

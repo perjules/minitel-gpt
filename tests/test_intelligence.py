@@ -476,3 +476,16 @@ def test_saved_prompt_reaches_provider_and_other_levels_stay_independent(dial, m
                            profile=dial.profiles()[11], intelligence_level=11)
     assert post.call_args.kwargs['json']['instructions'].endswith('Nouveau prompt niveau onze.')
     assert post.call_args.kwargs['json']['completion_args']['temperature'] == dial.profiles()[11].temperature
+
+
+def test_vibe_mapping_is_private_to_new_sessions(console, dial):
+    client, headers, _ = console
+    values = {f"vibe_{n}": f"alias-{n}" for n in intelligence.LEVELS}
+    assert client.post("/save-vibe-models", data=values).status_code == 403
+    assert client.post("/save-vibe-models", data=values, headers=headers).status_code == 302
+    assert intelligence.vibe_aliases()["11"] == "alias-11"
+    assert "alias-11" in client.get("/?section=ai").text
+    values["vibe_11"] = "--other"
+    client.post("/save-vibe-models", data=values, headers=headers)
+    assert intelligence.vibe_aliases()["11"] == "alias-11"
+    assert dial.profiles() == intelligence.defaults()

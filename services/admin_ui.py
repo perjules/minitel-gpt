@@ -846,6 +846,16 @@ hr{border:none;border-top:1px solid var(--border);margin:16px 0}
       <button class="btn btn-s" type=submit>Enregistrer la molette</button>
       <p class=sub>Molette active : les commandes :I # sont bloquées. Désactivée ou absente : :I # fonctionne.</p>
     </form>
+    <details><summary>VIBE — modèles des nouvelles conversations</summary>
+      <p>Alias du Vibe local. Vide = modèle par défaut de Vibe. La session conserve son modèle après le premier envoi.</p>
+      <form method=POST action=/save-vibe-models>
+        <input type=hidden name=csrf value="{{csrf_token()}}">
+        {% for level, alias in vibe_aliases.items() %}
+          <label>I:{{level}} <input name="vibe_{{level}}" maxlength=128 value="{{alias}}"></label>
+        {% endfor %}
+        <button class="btn btn-s" type=submit>Enregistrer les alias VIBE</button>
+      </form>
+    </details>
     <form method=POST action=/save-intelligence>
       <input type=hidden name=csrf value="{{csrf_token()}}">
       <div class=dial-grid>
@@ -1470,13 +1480,18 @@ def index():
     except (ValueError, intelligence.config_store.StorageFailure, OSError) as error:
         dial_wheel_enabled = False
         dial_error = str(error)
+    try:
+        vibe_aliases = intelligence.vibe_aliases()
+    except (ValueError, config_store.StorageFailure, OSError):
+        vibe_aliases = {str(n): "" for n in intelligence.LEVELS}
+        dial_error = "Configuration VIBE illisible. Vérifiez les six alias."
     dial_prompts, dial_prompt_error = {}, ""
     try:
         dial_prompts = {n: intelligence.load_prompt(n) for n in intelligence.LEVELS}
     except (ValueError, intelligence.config_store.StorageFailure, OSError) as error:
         dial_prompt_error = str(error)
     return render_template_string(
-        ADMIN_HTML, dial_prompts=dial_prompts, dial_prompt_error=dial_prompt_error,
+        ADMIN_HTML, vibe_aliases=vibe_aliases, dial_prompts=dial_prompts, dial_prompt_error=dial_prompt_error,
         dial_prompt_revisions={n: intelligence.prompt_revision(text) for n, text in dial_prompts.items()},
         dial_profiles=dial_profiles, dial_indicator=intelligence.indicator(), dial_wheel_enabled=dial_wheel_enabled,
         dial_labels=intelligence.LABELS, dial_error=dial_error, service_cards=service_cards(), journal=journal, lines=lines,
@@ -1814,6 +1829,18 @@ def save_intelligence_prompt(level):
         session["flash"], session["flash_ok"] = "Prompt non enregistré : " + str(error), False
     else:
         session["flash"], session["flash_ok"] = f"Prompt Intelligence {level} enregistré.", True
+    return redirect(url_for("index", section="ai"))
+
+
+@app.route("/save-vibe-models", methods=["POST"])
+@require_login
+def save_vibe_models():
+    try:
+        intelligence.save_vibe_aliases({str(n): request.form[f"vibe_{n}"].strip() for n in intelligence.LEVELS})
+    except (ValueError, config_store.StorageFailure, OSError):
+        session["flash"], session["flash_ok"] = "Alias VIBE non enregistrés.", False
+    else:
+        session["flash"], session["flash_ok"] = "Alias VIBE enregistrés.", True
     return redirect(url_for("index", section="ai"))
 
 

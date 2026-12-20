@@ -495,3 +495,7 @@ Level 11 increases randomness beyond level 9. Configure the six profiles under
 **Configuration IA → Intelligence**. Operational tools retain their existing
 routing. See [the dial guide](docs/INTELLIGENCE_DIAL.md) for exact defaults,
 persistence, hardware adapter contract and Pi tests.
+
+### VIBE
+
+See the [operator console guide](docs/VIBE.md) for setup, commands and physical acceptance.

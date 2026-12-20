@@ -28,3 +28,4 @@ config/intelligence-profiles.json
 config/intelligence-state.json
 
 config/intelligence-prompts.json
+config/vibe-models.json

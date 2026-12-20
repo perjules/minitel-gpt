@@ -4,9 +4,9 @@ Rows are one-based, excluding service row 00. No mixed/80-column mode or model
 calls. The only mutable state is the loaded view, row cache and current input.
 """
 
+import time
 from contextlib import nullcontext
 from dataclasses import dataclass
-import time
 
 from . import (
     intelligence,
@@ -225,6 +225,19 @@ class View:
         self.draw()
         return self
 
+    def replace_document(self, text):
+        """Refresh a live document in place, retaining the editor and UART row cache."""
+        if text == self.text:
+            return
+        self.text = text
+        chat = rose_terminal.api()
+        lines = chat.wrap(chat.safe_display(text), self.geometry.columns)
+        height = self.geometry.content_rows
+        self.pages = [lines[i:i + height] for i in range(0, len(lines), height)] or [[]]
+        self.page = 0
+        self.seen.clear()
+        self.draw()
+
     def _blank_cache(self):
         self.cache = {row: (" " * self.geometry.width, False, 7, 0)
                       for row in range(1, self.geometry.rows + 1)}
@@ -425,7 +438,7 @@ class View:
         self.term.w(b"\x11")
 
     def read(self, *, allow_empty=False, calculator_mode=False, navigation_mode=False,
-             touch=None, echo=False, recall=False):
+             touch=None, echo=False, recall=False, idle=None):
         """Own the editor only while receiving input; always restore echo on exit.
 
         echo=True is for the journal, whose outer password/session guard already
@@ -433,9 +446,9 @@ class View:
         """
         context = nullcontext() if echo else rose_terminal.hidden_echo(self.term)
         with context:
-            return self._read(allow_empty, calculator_mode, navigation_mode, touch, recall)
+            return self._read(allow_empty, calculator_mode, navigation_mode, touch, recall, idle)
 
-    def _read(self, allow_empty, calculator_mode, navigation_mode, touch, recall):
+    def _read(self, allow_empty, calculator_mode, navigation_mode, touch, recall, idle=None):
         chat = rose_terminal.api()
         self.feature_navigation = ("zones" if navigation_mode == "zones" else
                                    "grades" if navigation_mode else "exit" if calculator_mode else False)
@@ -449,6 +462,8 @@ class View:
         last_indicator = intelligence.indicator()
         while True:
             self.active()
+            if idle is not None:
+                idle()
             # Short keyboard polls let the UART owner refresh the wheel indicator.
             # The ADC worker must never write to the terminal itself.
             remaining = idle_deadline - time.monotonic()
