@@ -22,12 +22,12 @@ except ImportError:
 
 HELP_LIST = ":RECETTE n ouvrir / :COURSES liste / :QUITTER"
 HELP_DETAIL = (
-    "SUITE/RETOUR : etape\n:INGREDIENTS / :MATERIEL\n:POUR k : echelle\n"
-    ":REMPLACE x par y : chef\n:ENREGISTRER / :ACHETER\n:QUITTER : sortir"
+    "SUITE/RETOUR : etape\n:INGREDIENTS / :MATERIEL : listes\n:ETAPE : retour aux etapes\n"
+    ":POUR k : echelle\n:REMPLACE x par y : chef\n:ENREGISTRER / :ACHETER\n:QUITTER : sortir"
 )
 HELP_COURSES = (
     "AJOUTE <texte> : ajouter\nnumero : coche/decocher\n"
-    "<n> SUPPRIME : retirer\nVIDER : vider (OUI)\n:QUITTER : sortir"
+    "<n> SUPPRIME : retirer\nVIDER : vider (OUI)\n:QR : code pour le telephone\n:QUITTER : sortir"
 )
 
 
@@ -84,12 +84,44 @@ def save_proposal(owner, recipe):
     return recipe_id
 
 
-def _result(display, *, nav=False, courses=False):
+def open_detail(owner, recipe, *, working=None, dirty=False, notice="", settings=None):
+    """Bridge a chat extraction into the console, detail mode at ETAPE 1/N.
+
+    `recipe` is the stored row (None for an unsaved extraction) and `working`
+    the working copy on display. The console then captures bare input like any
+    :RECETTE n walk-through, so :ENREGISTRER can save an unsaved copy later.
+    """
+    current = getattr(owner, "recipes", None)
+    if not isinstance(current, Session):
+        current = owner.recipes = Session(owner, register.Model(settings))
+    current.mode = "detail"
+    current.recipe = recipe
+    current.working = working
+    current.step = 0
+    current.dirty = dirty
+    current.pending = None
+    current.view = "step"
+    current.recipes = []
+    return current._step_display(notice)
+
+
+def open_saved(owner, recipe_id, *, settings=None):
+    """Open a just-saved recipe in the console, or None if it cannot be read back."""
+    store = getattr(owner, "store", None) or memory.MemoryStore(owner.registry.root)
+    recipe = register.get_recipe(store, recipe_id)
+    if recipe is None:
+        return None
+    return open_detail(owner, recipe, settings=settings)
+
+
+def _result(display, *, nav=False, courses=False, qr=None):
     mark = {"display": display, "turn": None, "recipe": True}
     if courses:
         mark = {"display": display, "turn": None, "shopping": True}
     if nav:
         mark["recipe_nav"] = True
+    if qr:
+        mark["qr"] = qr
     return mark
 
 
@@ -151,7 +183,7 @@ class Session:
         if not recipe["ingredients"]:
             lines.append("(Aucun ingredient)")
         lines.append("")
-        lines.append("SUITE/RETOUR : pages / :QUITTER")
+        lines.append(":ETAPE : retour aux etapes / :QUITTER : sortir")
         return _result("\n".join(lines))
 
     def _material_display(self):
@@ -165,10 +197,10 @@ class Session:
         if not recipe["material"]:
             lines.append("(Aucun materiel)")
         lines.append("")
-        lines.append("SUITE/RETOUR : pages / :QUITTER")
+        lines.append(":ETAPE : retour aux etapes / :QUITTER : sortir")
         return _result("\n".join(lines))
 
-    def _courses_display(self, notice=""):
+    def _courses_display(self, notice="", qr=None):
         rows = shopping.items(self.store)
         lines = [notice] if notice else []
         lines.append("LISTE DE COURSES\n")
@@ -180,7 +212,14 @@ class Session:
             lines.append(f"{index}. {checked} {row['label']}{quantity}")
         lines.append("")
         lines.append(HELP_COURSES)
-        return _result("\n".join(lines), courses=True)
+        return _result("\n".join(lines), courses=True, qr=qr)
+
+    def _show_qr(self):
+        """:QR — show the tailnet web mirror of the list as a scannable code."""
+        url = shopping.courses_url()
+        if url is None:
+            return self._courses_display("QR indisponible : URL non configuree (MINITEL_COURSES_URL).")
+        return self._courses_display("Scannez le QR pour ouvrir la liste sur le telephone.", qr=url)
 
     # ── detail actions ───────────────────────────────────────────────
     def _open_recipe(self, number):
@@ -222,9 +261,9 @@ class Session:
 
     def _ask_chef(self, question, timeout):
         deadline = time.monotonic() + timeout
+        current = self._current_recipe()
         try:
-            answer = self.model.chef(question, self.recipe, self.working or self.recipe,
-                                     self.step, "fr", deadline)
+            answer = self.model.chef(question, current, current, self.step, "fr", deadline)
         except memory.MemoryProblem as error:
             return self._step_display(str(error))
         if isinstance(answer, dict):
@@ -315,6 +354,8 @@ class Session:
             return self._quit()
         if upper in {"AIDE", "GUIDE", "HELP"} and self.mode:
             return self._refresh()
+        if upper == "QR" and colon and self.mode == "courses":
+            return self._show_qr()
 
         # Top-level opening commands.
         if opened == "RECETTES":
@@ -389,12 +430,24 @@ class Session:
 
     def _handle_detail(self, word, upper, timeout, *, colon=False):
         if upper in {"SUITE", "SUIVANT"}:
+            if self.view in {"ingredients", "material"}:
+                # Bare SUITE/RETOUR on a list view returns to the instructions
+                # at the same step instead of skipping one; paging stays with
+                # the SUITE/RETOUR keys and :SUITE/:PRECEDENT on the document.
+                self.view = "step"
+                return self._step_display()
             return self._step(1)
         if upper in {"RETOUR", "PRECEDENT"}:
+            if self.view in {"ingredients", "material"}:
+                self.view = "step"
+                return self._step_display()
             return self._step(-1)
         if upper.startswith("REMPLACE "):
             return self._ask_chef(word, timeout)
         if colon:
+            if upper in {"ETAPE", "ETAPES"}:
+                self.view = "step"
+                return self._step_display()
             if upper == "INGREDIENTS":
                 self.view = "ingredients"
                 return self._ingredients_display()

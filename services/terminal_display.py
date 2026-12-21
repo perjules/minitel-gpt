@@ -400,7 +400,23 @@ class View:
         try:
             if not 1 <= number <= len(self.references):
                 raise ValueError("Source absente. Utilisez LINK n")
-            code = terminal_qr.make(self.references[number - 1].get("url"), self.geometry)
+            url = self.references[number - 1].get("url")
+        except ValueError as error:
+            self.close_qr()
+            self.status(str(error))
+            self.input()
+            return
+        self.open_url(url, label=f"Source [{number}]")
+
+    def open_url(self, url, *, label="Lien"):
+        """Local QR overlay for an explicit URL; no fetch, no history change.
+
+        An invalid or oversized URL leaves text and pages intact and only pins
+        a status notice, so a misconfigured link can never crash the reader.
+        """
+        self.active()
+        try:
+            code = terminal_qr.make(url, self.geometry)
         except ValueError as error:
             self.close_qr()
             self.status(str(error))
@@ -414,7 +430,7 @@ class View:
         else:
             self._clear_content()
         self.qr = code
-        self.status(f"Source [{number}] - scannez le QR")
+        self.status(f"{label} - scannez le QR")
         self.draw()
         if not code.full_screen:
             self.term.w(b"\x11")

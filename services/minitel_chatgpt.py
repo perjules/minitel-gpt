@@ -776,6 +776,10 @@ def _with_recipe_proposal(response, question, language, timeout):
             answer or question, language, deadline)
     except memory_session.memory.MemoryProblem:
         return response
+    if not extracted["ingredients"] or not extracted["steps"]:
+        # Only a plausible recipe is proposed: an extraction missing ingredients
+        # or steps is not saveable and would only interrupt ordinary chat.
+        return response
     response["recipe_proposal"] = {
         "recipe": extracted,
         "preview": (f"{extracted['title']} - {len(extracted['ingredients'])} ingredients, "
@@ -783,6 +787,61 @@ def _with_recipe_proposal(response, question, language, timeout):
     }
     return response
 
+
+def read_feature_document(t, text, language, response):
+    """Show a mid-conversation feature document and read the next input.
+
+    Recipe/shopping consoles and memory/Christmas inventories park the idle
+    deadline like the conversation editor: screen, draft and console position
+    survive a pause. Pre-conversation screens keep the strict timeout and do
+    not come through here.
+    """
+    if response.get("recipe") or response.get("shopping"):
+        return terminal_documents.read(
+            t, text, language,
+            title="3615 IA / COURSES" if response.get("shopping") else "3615 IA / RECETTES",
+            navigation_mode=bool(response.get("recipe_nav")), park=True,
+            qr=response.get("qr"))
+    return terminal_documents.read(
+        t, text, language,
+        title="3615 IA / NOEL" if response.get("christmas") else "3615 IA / MEMOIRE",
+        park=True)
+
+
+def _recipe_proposal_reply(t, memory, proposal, language):
+    """Read the literal save answer on the answer document, then bridge to the console.
+
+    The save question rides at the end of the answer document installed by the
+    loop, so the proposal never displaces an answer still being read; this read
+    re-arms the idle deadline (park) like the conversation editor. OUI saves and
+    opens the saved recipe in the console; NON offers the extraction as an
+    unsaved working copy that :ENREGISTRER can save later. Returns a (mark,
+    action) pair; the mark is None when ordinary chat simply continues.
+    """
+    confirmation, action = read_question(t, park=True)
+    if action != "envoi":
+        return None, action
+    word = (confirmation or "").strip().upper()
+    if word == "OUI":
+        try:
+            recipe_id = recipe_console.save_proposal(memory, proposal["recipe"])
+        except memory_session.memory.MemoryProblem as error:
+            return {"display": str(error)}, "envoi"
+        opened = recipe_console.open_saved(
+            memory, recipe_id, settings=lambda: (MISTRAL_KEY, MISTRAL_MODEL))
+        return (opened or {"display": "Recette enregistree dans le registre."}), "envoi"
+    if word == "NON":
+        show_response(t, safe_display(
+            "OUVRIR " + proposal["recipe"]["title"] + " sans enregistrer ? OUI/NON"), language)
+        choice, action = read_question(t, park=True)
+        if action != "envoi":
+            return None, action
+        if (choice or "").strip().upper() == "OUI":
+            return recipe_console.open_detail(
+                memory, None, working=proposal["recipe"], dirty=True,
+                notice="Copie non enregistree. :ENREGISTRER pour sauver.",
+                settings=lambda: (MISTRAL_KEY, MISTRAL_MODEL)), "envoi"
+    return None, "envoi"
 
 def call_answer(system_prompt, history, language, options, knowledge,
                 mail=None, review_ticket=None, memory=None, calc=None, welcome_start=False,
@@ -2257,20 +2316,22 @@ def run_session(t):
             elif response and (response.get("memory") or response.get("christmas")):
                 # Memory inventories and Christmas lists accept commands on every page, including
                 # the last. Reuse mail's reader instead of trapping input in SUITE-only paging.
-                queued_question, result = terminal_documents.read(
-                    t, answer, language, title="3615 IA / NOEL" if response.get("christmas") else "3615 IA / MEMOIRE")
+                queued_question, result = read_feature_document(t, answer, language, response)
             elif response and (response.get("recipe") or response.get("shopping")):
                 # Recipe walk-through and shopping consoles; the step view maps
                 # SUITE/RETOUR to step navigation instead of paging.
-                queued_question, result = terminal_documents.read(
-                    t, answer, language,
-                    title="3615 IA / COURSES" if response.get("shopping") else "3615 IA / RECETTES",
-                    navigation_mode=bool(response.get("recipe_nav")))
+                queued_question, result = read_feature_document(t, answer, language, response)
             else:
+                shown = answer
+                if response and response.get("recipe_proposal"):
+                    # The save question rides at the end of the answer document
+                    # so the proposal never displaces an answer being read.
+                    shown += ("\n\n" + response["recipe_proposal"]["preview"]
+                              + "\nENREGISTRER CETTE RECETTE ? OUI/NON")
                 result = (show_calculator_scene(t, response["scene"], language)
                           if response and response.get("scene") else
-                          terminal_scrolling.show(t, answer, language) if response and response.get("scrolling") else
-                          show_response(t, safe_display(answer), language,
+                          terminal_scrolling.show(t, shown, language) if response and response.get("scrolling") else
+                          show_response(t, safe_display(shown), language,
                                         references=(response.get("turn") or {}).get("references", ()) if response else ()))
             if response and response.get('scene') and result == 'done':
                 show_response(t, safe_display(answer), language)
@@ -2290,16 +2351,22 @@ def run_session(t):
 
             if response is not None and response.get("recipe_proposal") and memory is not None:
                 # Chat recipe proposal: the model only extracted; Python writes
-                # after an explicit literal OUI. NON (or anything else) continues.
-                proposal = response["recipe_proposal"]
-                show_response(t, safe_display(proposal["preview"] + "\n\nENREGISTRER CETTE RECETTE ? OUI/NON"), language)
-                confirmation, confirm_action = read_question(t)
-                if confirm_action == "envoi" and (confirmation or "").strip().upper() == "OUI":
-                    try:
-                        recipe_console.save_proposal(memory, proposal["recipe"])
-                        show_response(t, safe_display("Recette enregistree dans le registre."), language)
-                    except memory_session.memory.MemoryProblem as error:
-                        show_response(t, safe_display(str(error)), language)
+                # after an explicit literal OUI read on the answer document.
+                # OUI saves and bridges into the console; NON offers the
+                # extraction as an unsaved working copy.
+                reply, proposal_action = _recipe_proposal_reply(
+                    t, memory, response["recipe_proposal"], language)
+                if proposal_action == "logout":
+                    username = language = None
+                    break
+                if proposal_action == "guide":
+                    show_guide(t, language)
+                    break
+                if proposal_action in ("sommaire", "timeout"):
+                    action = proposal_action
+                    break
+                if reply is not None:
+                    show_response(t, safe_display(reply["display"]), language)
 
             if mail is not None and response and response.get("review_ticket"):
                 review_ticket = response["review_ticket"]

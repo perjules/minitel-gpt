@@ -61,6 +61,7 @@ HELP = (
     ":MAIL / :PRONOTE / :JOURNAL INTIME\n"
     ":AIRZONE / :YOLO / :VIBE\n:3615 / :CALC / :NOEL\n:SESSIONS / :REPRENDRE\n"
     ":RECETTES / :RECETTE n / :COURSES\n"
+    ":ETAPE (retour etapes) / :QR (liste courses)\n"
     ":IMPRIMER / :MAJ / :I (INTELLIGENCE)\n"
     ":LOGOUT / :REBOOT / :SHUTDOWN\n"
     "Sans : = conversation. GUIDE = aide."

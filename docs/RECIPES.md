@@ -46,6 +46,11 @@ through exactly one deadline-bounded request per operation (the
   deadline)` — one call returning either a free-text walk-through answer (capped
   at ~800 characters) or, for a substitution request, `{substitutions:
   [{index, name, amount, unit, note}], explanation}` with strict validation.
+  Code fences are stripped before parsing; a dict with a usable `answer`/`text`
+  `/response` string is treated as the free-text answer; a JSON list, a
+  substitution object with extra keys (strict two-key validation kept
+  deliberately) or any output that still looks like JSON degrades to the fixed
+  "Chef indisponible." message — raw model output never reaches the CRT.
 
 The model never writes anything. Python writes only after an explicit literal
 `OUI`. When a call fails or times out, extraction degrades to no proposal and the
@@ -71,12 +76,25 @@ to the shopping list.
 
 - `:RECETTES` — numbered list (title, servings, saver, updated date).
 - `:RECETTE n` — opens a recipe at `ETAPE k/N`. `SUITE`/`RETOUR` navigate steps;
-  `:INGREDIENTS` / `:MATERIEL` show paged views; `:POUR k` scales; typed text is
-  a question to the chef; `remplace X par Y` or `:REMPLACE ...` asks for a
-  substitution; `:ENREGISTRER` saves; `:ACHETER` bridges to the list;
-  `:QUITTER`/SOMMAIRE exits (discarding an unsaved working copy with a notice).
+  `:INGREDIENTS` / `:MATERIEL` show paged views (the SUITE/RETOUR keys and
+  `:SUITE`/`:PRECEDENT` still page long lists); `:ETAPE` (alias `:ETAPES`)
+  returns to the instructions at the SAME step, and bare `SUITE`/`RETOUR` typed
+  on a list view also return to the step view without moving the index;
+  `:POUR k` scales; typed text is a question to the chef; `remplace X par Y`
+  or `:REMPLACE ...` asks for a substitution; `:ENREGISTRER` saves; `:ACHETER`
+  bridges to the list; `:QUITTER`/SOMMAIRE exits (discarding an unsaved working
+  copy with a notice).
 - `:COURSES` — the shared list: `AJOUTE <texte>` adds, a number toggles
-  bought/unbought, `<n> SUPPRIME` removes, `VIDER` clears the batch after `OUI`.
+  bought/unbought, `<n> SUPPRIME` removes, `VIDER` clears the batch after `OUI`,
+  `:QR` shows a scannable QR code of the tailnet web mirror (see below).
+
+Recipe and shopping console documents **park** the idle deadline like the
+conversation editor: leaving the terminal parked on a recipe screen re-arms the
+5-minute deadline instead of dropping the session, and the console position
+(mode, recipe, step, view, pending) survives the pause. SOMMAIRE, LOGOUT and a
+disconnect still end everything; pre-conversation screens (profile/language
+pick, memory unlock, power-on wake) and the private journal keep the strict
+timeout.
 
 Recipe commands and recipe intent are dispatched **before** the memory console in
 `services/terminal_commands.py` (the way `:SESSIONS`/`:REPRENDRE` are placed), and
@@ -87,12 +105,21 @@ before memory routing or the ordinary model in `services/minitel_chatgpt.py`.
 
 After an ordinary assistant answer, if the question or the answer contains recipe
 keywords (a deterministic French/English gate: `recette`, `recipe`,
-`ingredients`, `cuisson`, `four`), the loop attaches at most one
-`recipe_proposal` — a compact preview obtained via one bounded `extract()` call —
-and asks `ENREGISTRER CETTE RECETTE ? OUI/NON`. `OUI` inserts the recipe with the
-current user as owner; `NON` continues. A failed extraction degrades to no
-proposal. Bare `recette` chat is deliberately **not** treated as an explicit
-memory request (`memory_session.explicit_request` no longer matches it), while
+`ingredients`, `cuisson`, `au/du four` — bare English "four" is excluded so
+ordinary chat never trips it), the loop attaches at most one `recipe_proposal`
+via one bounded `extract()` call — and only when the extraction looks like a
+real recipe (at least one ingredient AND at least one step). The save question
+rides at the **end of the answer document** (`ENREGISTRER CETTE RECETTE ?
+OUI/NON`), so the proposal never displaces an answer the user is still reading,
+and the confirmation read parks the idle deadline. `OUI` inserts the recipe with
+the current user as owner and **bridges into the console**: the saved recipe
+opens in detail mode at `ETAPE 1/N`. `NON` offers `OUVRIR sans enregistrer ?
+OUI/NON`: `OUI` opens the extraction as an unsaved working copy
+(`mode="detail"`, `dirty=True`) so the walk-through works and `:ENREGISTRER`
+can save it later — unsaved extractions are no longer lost. A failed extraction
+or an implausible one degrades to no proposal. Bare `recette` chat is
+deliberately **not** treated as an explicit memory request
+(`memory_session.explicit_request` no longer matches it), while
 `ENREGISTRE cette recette` still reaches memory when no proposal is pending.
 
 ## Archive and learning
@@ -117,6 +144,15 @@ behind that PIN (form on the same route); unset means no gate. Item labels are
 HTML-escaped. Maintenance shows the recipe count and open shopping count on the
 Services card.
 
+`:QR` in the `:COURSES` console shows a scannable QR code (existing local
+`terminal_qr` G1 renderer, no new dependency) of the page's tailnet URL so a
+phone can open the list. The URL comes from `MINITEL_COURSES_URL` when set
+(machine-local `.env`, validated as a plain http(s) URL); otherwise it is
+derived from the read-only `tailscale status` probe (MagicDNS name, else the
+first tailnet IP) on the admin port 8080. Nothing is fetched, no listener or
+binding changes, and an invalid or missing URL degrades to a fixed notice
+instead of crashing the reader.
+
 ## Migration and recovery
 
 Before upgrading an existing memory database, a private full SQLite backup is
@@ -135,12 +171,16 @@ Offline tests use synthetic profiles, temporary databases and mocked models
 (`tests/test_recipes.py`, `tests/test_shopping.py`). They cover the schema 3→4
 migration/backup/abort/idempotence, CRUD and ownership, scaling arithmetic,
 extraction and substitution validation, the console walk-through, routing
-precedence, the chat proposal harness, shopping semantics, and the `/courses`
-route (CSRF, optional PIN, no admin login). Run all checks in
-[TESTING.md](TESTING.md). Physical Pi/Minitel validation remains separate: save a
-recipe from chat, walk the steps, `:POUR 6`, ask for a substitution, `:ACHETER` →
-`:COURSES`, open `/courses` on a phone over the tailnet, confirm the Maintenance
-counts, and confirm no recipe text enters automatic learning.
+precedence, the chat proposal harness (gate, answer-document question, OUI
+bridge, NON working copy), parked document reads, the `:ETAPE` round-trip, the
+`:QR` tailnet link, shopping semantics, and the `/courses` route (CSRF, optional
+PIN, no admin login). Run all checks in [TESTING.md](TESTING.md). Physical
+Pi/Minitel validation remains separate: save a recipe from chat and get the
+console bridge, walk the steps, `:ETAPE` round-trip from the ingredients screen,
+park 6+ minutes on a recipe screen and resume, `:POUR 6`, ask for a substitution
+and see the formatted proposal, `:ACHETER` → `:COURSES`, `:QR` scanned by a
+phone over the tailnet, open `/courses` on a phone over the tailnet, confirm the
+Maintenance counts, and confirm no recipe text enters automatic learning.
 
 ## Déploiement — 21 décembre 2026
 

@@ -17,11 +17,13 @@ Use `:AIDE` for the main command overview. Common entries are `:MAIL`, `:PRONOTE
 and `:INTELLIGENCE 11` (or `:I 11`; `:I` shows the current level). Availability depends on installed/configured services.
 
 `:RECETTES` lists the household recipe register; `:RECETTE n` opens one for a
-step-by-step walk-through (`SUITE`/`RETOUR` navigate steps, `:POUR k` scales
-quantities, typed text asks the chef, `:ENREGISTRER` saves a working copy,
-`:ACHETER` sends ingredients to the list). `:COURSES` opens the shared household
-shopping list (`AJOUTE <texte>`, a number toggles bought, `<n> SUPPRIME` removes,
-`VIDER` clears after `OUI`). The same list is mirrored on the phone-friendly
+step-by-step walk-through (`SUITE`/`RETOUR` navigate steps, `:INGREDIENTS` /
+`:MATERIEL` show paged lists, `:ETAPE` returns to the instructions at the same
+step, `:POUR k` scales quantities, typed text asks the chef, `:ENREGISTRER`
+saves a working copy, `:ACHETER` sends ingredients to the list). `:COURSES`
+opens the shared household shopping list (`AJOUTE <texte>`, a number toggles
+bought, `<n> SUPPRIME` removes, `VIDER` clears after `OUI`, `:QR` shows a QR
+code of the tailnet web mirror). The same list is mirrored on the phone-friendly
 `/courses` web page over the tailnet. See [RECIPES.md](RECIPES.md). Recipe
 commands and recipe intent are dispatched before the memory console.
 
