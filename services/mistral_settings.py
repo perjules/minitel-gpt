@@ -41,6 +41,18 @@ REASONING_TEMPERATURE_MODELS = frozenset({"mistral-5-0-nano", "mistral-5-0-flash
 # Mistral 5 Nano/Flash reject builtin connectors such as web_search (error 3004).
 NO_BUILTIN_CONNECTORS = frozenset({"mistral-5-0-nano", "mistral-5-0-flash"})
 
+# Connector-capable retrieval backend for dial profiles whose model rejects
+# builtin connectors. API probes on 21 December 2026: the Mistral 5 series
+# refuses web_search on /v1/conversations and /v1/agents (HTTP 400, code 3004),
+# while mistral-small-2603 accepts it (200). No GA date is published for native
+# series-5 web search: keep NO_BUILTIN_CONNECTORS and re-verify /v1/models at
+# every model bump.
+RETRIEVAL_MODEL = "mistral-small-2603"
+
+# Admin web interface port (services/admin_ui.py binding); used to derive the
+# tailnet URL of the /courses mirror when MINITEL_COURSES_URL is unset.
+ADMIN_PORT = 8080
+
 
 def temperature_controlled(model):
     return model in REASONING_TEMPERATURE_MODELS
@@ -48,6 +60,16 @@ def temperature_controlled(model):
 
 def supports_builtin_connectors(model):
     return model not in NO_BUILTIN_CONNECTORS
+
+
+def search_permitted(installation_switch, level):
+    """Per-level web search: the economy position (:I1) never searches.
+
+    Every other level keeps the installation switch (MISTRAL_WEB_SEARCH).
+    `level` is the dial position; None means no dial context (admin previews,
+    operational adapters) and leaves the switch untouched.
+    """
+    return bool(installation_switch) and level != 1
 
 
 class SettingsError(ValueError):

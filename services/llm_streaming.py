@@ -261,7 +261,10 @@ def mistral(history, language, key, model, *, api="conversations", web_search=Fa
     if not history or history[-1].get("role") != "user":
         raise ValueError("A public user prompt is required")
     if api == "conversations":
-        payload = engine.request_payload(history, language, model, web_search, knowledge)
+        # Mistral 5 Nano/Flash reject builtin connectors (API 3004): never
+        # attach web_search to a model that refuses it.
+        search = web_search and engine.mistral_settings.supports_builtin_connectors(model)
+        payload = engine.request_payload(history, language, model, search, knowledge)
         url = engine.URL
     elif api == "chat_completions":
         instructions = engine.request_payload(history, language, model, False, knowledge)["instructions"]
