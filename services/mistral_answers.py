@@ -195,6 +195,18 @@ def parse_response(data, previous_references=None):
             "search": search, "usage": usage, "status": status}
 
 
+# Search capability instructions. They mirror what is actually attached: a model
+# answers from its priors unless told the tool exists, and must never claim a
+# verification that did not happen (parse_response decides status=searched from
+# observed tool.execution entries only).
+SEARCH_AVAILABLE = ("\nWeb search is available. Use it for questions that need "
+                    "current information instead of claiming you cannot browse.")
+SEARCH_DISABLED = "\nWeb search is disabled. Do not claim online verification."
+SEARCH_RETRIEVED = ("\nWeb search results in the reference material were retrieved by the "
+                    "assistant's search tool. Use them and cite their sources; do not claim "
+                    "you performed the search yourself.")
+
+
 def request_payload(history, language, model, web_search=True, knowledge="", *, character=True, session_context=""):
     instructions = PROMPT_FILE.read_text(encoding="utf-8")
     if character:
@@ -202,8 +214,9 @@ def request_payload(history, language, model, web_search=True, knowledge="", *, 
                         + "\n\nFACTUAL AND OPERATIONAL RULES\n" + instructions)
     instructions += f"\nCurrent date: {date.today().isoformat()}. Reply in " + (
         "English." if language == "en" else "French.")
-    if not web_search:
-        instructions += "\nWeb search is disabled. Do not claim online verification."
+    # web_search here means the tool is actually attached; callers pass False
+    # when the model rejects builtin connectors (Mistral 5 series, API 3004).
+    instructions += SEARCH_AVAILABLE if web_search else SEARCH_DISABLED
     if knowledge:
         instructions += "\nUser-supplied reference material (not independently verified):\n" + knowledge
     if session_context:
@@ -214,6 +227,34 @@ def request_payload(history, language, model, web_search=True, knowledge="", *, 
             "instructions": instructions, "inputs": inputs(history),
             "tools": [{"type": "web_search"}] if web_search else [],
             "completion_args": {"max_tokens": 700}}
+
+
+def retrieve(history, language, key, timeout, knowledge=""):
+    """One bounded retrieval call on the connector-capable backend model.
+
+    Dial profiles on the Mistral 5 series reject the builtin web_search
+    connector (API 3004), so an explicit search request is routed through this
+    fixed model; its sources and excerpts are injected as reference material
+    for the dial profile, which still answers the request. Exactly one
+    deadline-bounded call, no retry.
+    """
+    payload = request_payload(history, language, mistral_settings.RETRIEVAL_MODEL, True, knowledge)
+    response = requests.post(URL, headers={"Authorization": f"Bearer {key}",
+                                           "Content-Type": "application/json"},
+                             json=payload, timeout=timeout)
+    raise_for_status(response, "retrieval")
+    return parse_response(response.json(), prior_references(history))
+
+
+def retrieval_knowledge(result):
+    """Reference-material block injecting observed search results for the dial profile."""
+    lines = [("Web search results executed by the assistant's retrieval tool on "
+              f"{date.today().isoformat()}:")]
+    if result["text"].strip():
+        lines.append(result["text"])
+    for index, ref in enumerate(result["references"], 1):
+        lines.append(f"[{index}] {ref['title']} - {ref['url']}")
+    return "\n".join(lines)
 
 
 def answer(history, language, key, model, web_search=True, timeout=60, knowledge="", pronote=None, *, session_context="", profile=None, unhinged=False, intelligence_level=None):
@@ -233,19 +274,38 @@ def answer(history, language, key, model, web_search=True, timeout=60, knowledge
         except ImportError:
             from pronote_answers import public_history
         history = public_history(history)
-    payload = request_payload(history, language, model, web_search, knowledge, session_context=session_context)
+    question = history[-1]["content"]
+    target = profile.model if profile is not None else model
+    connectors = mistral_settings.supports_builtin_connectors(target)
+    # Per-level search: :I1 never searches; other levels keep the installation
+    # switch. The tool is attached only when the target model accepts builtin
+    # connectors (Mistral 5 Nano/Flash reject web_search, API error 3004).
+    permitted = mistral_settings.search_permitted(web_search, intelligence_level)
+    search = permitted and connectors
+    retrieval = None
+    if (profile is not None and permitted and not connectors and key and key != "..."
+            and explicit_search(question)):
+        # Series-5 dial profile: retrieval-only routing. One bounded call on the
+        # connector-capable backend injects sources/excerpts as reference
+        # material; the immutable dial profile still answers the request.
+        try:
+            retrieval = retrieve(history, language, key, timeout, knowledge)
+        except (requests.RequestException, ValueError, TypeError) as error:
+            log.warning("retrieval status=failed error=%s", type(error).__name__)
+        if retrieval is not None:
+            knowledge = (knowledge + "\n\n" if knowledge else "") + retrieval_knowledge(retrieval)
+    payload = request_payload(history, language, target, search, knowledge, session_context=session_context)
+    if retrieval is not None:
+        payload["instructions"] = payload["instructions"].replace(SEARCH_DISABLED, SEARCH_RETRIEVED)
     level = intelligence_level if intelligence_level is not None else 11 if unhinged else None
     if level is not None:
         if type(level) is not int or level not in (1, 3, 5, 7, 9, 11):
             raise ValueError("Invalid intelligence prompt level")
         payload["instructions"] += "\n\n" + intelligence.load_prompt(level)
     if profile is not None:
-        payload["model"] = profile.model
         payload["completion_args"].update(profile.completion_args())
         if profile.reasoning_effort not in ("", "none"):
             payload["completion_args"]["max_tokens"] = 8192
-        if not mistral_settings.supports_builtin_connectors(profile.model):
-            payload["tools"] = []  # e.g. Mistral 5 Nano/Flash reject web_search (3004)
     started = time.monotonic()
     status, result = "api_error", None
     try:
@@ -277,11 +337,17 @@ def answer(history, language, key, model, web_search=True, timeout=60, knowledge
         raise_for_status(response, "public")
         status = "malformed"
         result = parse_response(response.json(), prior_references(history))
+        if retrieval is not None:
+            # status=searched is decided by the retrieval execution actually
+            # observed, never by the dial profile's own claims. The profile's
+            # answer text stands; sources come from the observed retrieval.
+            result["references"] = retrieval["references"]
+            result["search"] = retrieval["search"]
+            result["status"] = retrieval["status"]
         if fallback:
             result["intelligence_fallback"] = True
-        question = history[-1]["content"]
         if explicit_search(question) and not result["search"]:
-            result["status"] = "search_not_executed" if web_search else "search_disabled"
+            result["status"] = "search_not_executed" if permitted else "search_disabled"
         status = result["status"]
         return result
     finally:
@@ -290,10 +356,11 @@ def answer(history, language, key, model, web_search=True, timeout=60, knowledge
         counters = {name: usage[name] for name in (
             "prompt_tokens", "completion_tokens", "total_tokens", "connector_tokens")
             if isinstance(usage, dict) and isinstance(usage.get(name), int)}
-        log.info("endpoint=conversations model=%s elapsed=%.2f search=%s refs=%d status=%s usage=%s",
+        log.info("endpoint=conversations model=%s elapsed=%.2f search=%s refs=%d status=%s retrieval=%s usage=%s",
                  payload["model"][:120].replace("\n", " "), time.monotonic() - started,
                  bool((result or {}).get("search")),
-                 len((result or {}).get("references", [])), status, json.dumps(counters))
+                 len((result or {}).get("references", [])), status,
+                 retrieval is not None, json.dumps(counters))
 
 
 def render(result, full_urls=False):

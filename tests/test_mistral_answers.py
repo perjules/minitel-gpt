@@ -81,6 +81,31 @@ class AnswerTests(unittest.TestCase):
         self.assertEqual(history, snapshot)
         self.assertEqual(result["status"], "ordinary")
 
+    def test_search_instruction_mirrors_the_attached_tool(self):
+        history = [{"role": "user", "content": "Current value?"}]
+        payload = engine.request_payload(history, "en", "configured-model", True)
+        self.assertIn("Web search is available", payload["instructions"])
+        self.assertNotIn("Web search is disabled", payload["instructions"])
+        self.assertEqual(payload["tools"], [{"type": "web_search"}])
+        payload = engine.request_payload(history, "en", "configured-model", False)
+        self.assertIn("Web search is disabled", payload["instructions"])
+        self.assertNotIn("Web search is available", payload["instructions"])
+        self.assertEqual(payload["tools"], [])
+
+    def test_series5_base_model_never_gets_the_tool_or_the_available_claim(self):
+        response = Mock()
+        response.json.return_value = ordinary()
+        with patch.object(engine.requests, "post", return_value=response) as post:
+            result = engine.answer([{"role": "user", "content": "Search the web now"}],
+                                   "en", "test-secret", "mistral-5-0-flash", True, 12)
+        post.assert_called_once()
+        payload = post.call_args.kwargs["json"]
+        self.assertEqual(payload["tools"], [])
+        self.assertIn("Web search is disabled", payload["instructions"])
+        self.assertNotIn("Web search is available", payload["instructions"])
+        # Permitted by the switch but impossible without the connector.
+        self.assertEqual(result["status"], "search_not_executed")
+
     def test_sources_survive_multiple_terminal_pages_and_unicode_domains(self):
         data = fixture()
         data["outputs"][2]["content"][1]["text"] = "Long factual line\n" * 40

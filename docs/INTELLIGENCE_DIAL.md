@@ -105,6 +105,42 @@ existing architecture does not separate a safe final prose stage for those tools
 Hosted read-only web search remains available for ordinary answers. No local
 function tools are supplied to that public request.
 
+### Web search per dial level (probed 21 December 2026)
+
+API probes on the owner's credentials established that `mistral-5-0-nano` and
+`mistral-5-0-flash` **reject the builtin `web_search` connector** on
+`/v1/conversations` and `/v1/agents` (HTTP 400, code 3004 "does not support
+builtin connectors"); the "any model" documentation does not hold for these
+preview IDs. A custom function named `web_search` is also protected (400), and
+the owner ruled out Linkup and any new custom tool. Search therefore works for
+every level **except :I1**, routed as follows:
+
+| Level | Model | Web search |
+|---|---|---|
+| 1 | `mistral-small-2603` | **off** (economy position never searches) |
+| 3 | `mistral-small-2603` | builtin `web_search` attached (verified 200) |
+| 5 | `mistral-5-0-nano` | retrieval routing (below) |
+| 7 | `mistral-5-0-flash` | retrieval routing (below) |
+| 9, 11 | `mistral-large-4-0` | builtin `web_search` attached (verified 200) |
+
+- The installation switch `MISTRAL_WEB_SEARCH` still gates everything; level 1
+  is off regardless of the switch.
+- Levels 3/9/11 are unchanged: the tool is attached and the instructions say
+  search is available.
+- Levels 5/7 never receive the tool and never the "search is available"
+  instruction (the model cannot search itself). When `explicit_search()`
+  matches the question, **one bounded retrieval call** on the fixed
+  connector-capable backend `mistral-small-2603` (with builtin `web_search`)
+  fetches sources/excerpts, injected into the `knowledge` reference field of
+  the dial profile's request. The immutable dial profile still answers the
+  request (one profile per request is preserved; the profile is never passed
+  to another call), and `status=searched` is decided only by the tool
+  execution actually observed in the retrieval response. A retrieval failure
+  degrades to the honest `search_not_executed` notice. Ordinary (non-search)
+  questions on levels 5/7 make no retrieval call.
+- No GA date is published for native series-5 web search: `NO_BUILTIN_CONNECTORS`
+  stays in force and `/v1/models` must be re-verified at every model bump.
+
 Legacy `chat_completions`, other providers, explicit `STREAM` experiments,
 Rose, admin prompt generation and background memory consolidation retain their
 existing adapters. The indicator reports the physical selection even in those

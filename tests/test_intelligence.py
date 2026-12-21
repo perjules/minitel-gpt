@@ -165,6 +165,98 @@ def test_mistral5_profiles_omit_temperature_and_builtin_tools(dial, monkeypatch,
     assert mistral_settings.temperature_controlled(selected.model)
     assert 'temperature' not in payload['completion_args']
     assert payload['tools'] == []  # Mistral 5 series rejects builtin connectors (API 3004)
+    assert post.call_count == 1  # ordinary question: no retrieval call
+    assert 'Web search is available' not in payload['instructions']
+    assert 'Web search is disabled' in payload['instructions']
+
+
+def searched_body(text="Extraits du jour.", url="https://example.org/actu"):
+    return {'outputs': [
+        {'type': 'tool.execution', 'name': 'web_search', 'completed_at': '2026-12-21T10:00:00Z',
+         'info': {'status': 'completed'}},
+        {'type': 'message.output', 'role': 'assistant', 'content': [
+            {'type': 'text', 'text': text},
+            {'type': 'tool_reference', 'tool': 'web_search', 'title': 'Source', 'url': url}]}],
+     'usage': {'prompt_tokens': 1, 'completion_tokens': 1, 'total_tokens': 2}}
+
+
+@pytest.mark.parametrize('level', (5, 7))
+def test_series5_explicit_search_routes_retrieval_through_the_backend(dial, monkeypatch, level):
+    dial.set_level(level)
+    sent = []
+    responses = iter([response(body=searched_body()), response()])
+
+    def post(*args, **kwargs):
+        sent.append(copy.deepcopy(kwargs['json']))
+        return next(responses)
+
+    monkeypatch.setattr(mistral_answers.requests, 'post', post)
+    result = mistral_answers.answer(
+        [{'role': 'user', 'content': 'Recherche les dernieres nouvelles'}], 'fr', 'synthetic', 'base', True,
+        profile=dial.resolve(), intelligence_level=level)
+    assert len(sent) == 2  # one bounded retrieval call + the dial profile answer
+    retrieval, profile_payload = sent
+    assert retrieval['model'] == mistral_settings.RETRIEVAL_MODEL
+    assert retrieval['tools'] == [{'type': 'web_search'}]
+    assert 'Web search is available' in retrieval['instructions']
+    # The immutable dial profile still answers, without the connector.
+    assert profile_payload['model'] == dial.resolve().model
+    assert profile_payload['tools'] == []
+    assert 'Web search is available' not in profile_payload['instructions']
+    assert 'retrieved by the assistant' in profile_payload['instructions']
+    assert 'https://example.org/actu' in profile_payload['instructions']  # sources injected
+    # status=searched comes from the retrieval execution actually observed.
+    assert result['status'] == 'searched'
+    assert result['search'] and result['references'][0]['url'] == 'https://example.org/actu'
+    assert result['text'] == 'Bonjour.'  # the dial profile's answer text stands
+
+
+@pytest.mark.parametrize('level', (5, 7))
+def test_series5_retrieval_failure_degrades_to_unexecuted_notice(dial, monkeypatch, level):
+    dial.set_level(level)
+    sent = []
+    responses = iter([response(503), response()])
+
+    def post(*args, **kwargs):
+        sent.append(copy.deepcopy(kwargs['json']))
+        return next(responses)
+
+    monkeypatch.setattr(mistral_answers.requests, 'post', post)
+    result = mistral_answers.answer(
+        [{'role': 'user', 'content': 'Recherche les dernieres nouvelles'}], 'fr', 'synthetic', 'base', True,
+        profile=dial.resolve(), intelligence_level=level)
+    assert len(sent) == 2
+    assert sent[1]['tools'] == []
+    assert 'Web search is available' not in sent[1]['instructions']
+    assert result['status'] == 'search_not_executed'
+
+
+def test_level1_never_searches_even_with_the_installation_switch(dial, monkeypatch):
+    dial.set_level(1)
+    post = Mock(return_value=response())
+    monkeypatch.setattr(mistral_answers.requests, 'post', post)
+    result = mistral_answers.answer(
+        [{'role': 'user', 'content': 'Recherche les dernieres nouvelles'}], 'fr', 'synthetic', 'base', True,
+        profile=dial.resolve(), intelligence_level=1)
+    assert post.call_count == 1  # no retrieval call either
+    payload = post.call_args.kwargs['json']
+    assert payload['tools'] == []
+    assert 'Web search is disabled' in payload['instructions']
+    assert 'Web search is available' not in payload['instructions']
+    assert result['status'] == 'search_disabled'
+
+
+@pytest.mark.parametrize('level', (3, 9, 11))
+def test_connector_levels_keep_builtin_web_search(dial, monkeypatch, level):
+    dial.set_level(level)
+    post = Mock(return_value=response())
+    monkeypatch.setattr(mistral_answers.requests, 'post', post)
+    mistral_answers.answer([{'role': 'user', 'content': 'Bonjour'}], 'fr', 'synthetic', 'base', True,
+                         profile=dial.resolve(), intelligence_level=level)
+    assert post.call_count == 1
+    payload = post.call_args.kwargs['json']
+    assert payload['tools'] == [{'type': 'web_search'}]
+    assert 'Web search is available' in payload['instructions']
 
 
 @pytest.mark.parametrize('status,field,retry', [(422, 'temperature', True), (400, 'reasoning_effort', True),
