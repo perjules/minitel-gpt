@@ -165,3 +165,36 @@ def test_real_mail_loop_accepts_read_and_reply_from_first_pages(tmp_path, monkey
     model.complete.assert_called_once()  # Reply drafted without paging through either document.
     api.send.assert_not_called()
     assert "Page 2/" not in screen_text(uart.output)
+
+
+# ── :QR overlay on feature documents ─────────────────────────────────
+def test_qr_overlay_opens_on_the_document_and_input_still_works(terminal):
+    term, serial = terminal(submitted("1"))
+    text, action = terminal_documents.read(
+        term, "LISTE DE COURSES", qr="http://100.64.0.1:8080/courses")
+    assert (text, action) == ("1", "envoi")
+    # The overlay was drawn (G1 mosaic graphics + status) and closes on submit.
+    assert b"\x0e" in serial.output
+    assert "scannez" in screen_text(serial.output)
+    assert term.view.qr is None
+
+
+def test_invalid_qr_url_pins_a_notice_without_crashing_the_reader(terminal):
+    term, serial = terminal(submitted("1"))
+    text, action = terminal_documents.read(term, "LISTE", qr="javascript:alert(1)")
+    assert (text, action) == ("1", "envoi")
+    assert term.view.qr is None
+    assert "Lien invalide" in screen_text(serial.output)
+
+
+def test_feature_document_passes_the_shopping_qr_through(terminal):
+    term, serial = terminal(submitted("1"))
+    text, action = chat.read_feature_document(
+        term, "LISTE DE COURSES", "fr",
+        {"shopping": True, "qr": "http://100.64.0.1:8080/courses"})
+    assert (text, action) == ("1", "envoi")
+    assert b"\x0e" in serial.output
+    # Without the mark, no overlay is opened.
+    term, serial = terminal(submitted("1"))
+    chat.read_feature_document(term, "LISTE DE COURSES", "fr", {"shopping": True})
+    assert b"\x0e" not in serial.output

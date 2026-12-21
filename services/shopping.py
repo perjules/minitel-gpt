@@ -7,14 +7,18 @@ a single item deletes that row outright. Either way v1 keeps the schema additive
 """
 
 import logging
+import os
+from urllib.parse import urlsplit
 
 try:
-    from . import conversation_store, memory_database
+    from . import conversation_store, memory_database, mistral_settings, system_health
     from . import persistent_memory as memory
 except ImportError:
     import conversation_store
     import memory_database
+    import mistral_settings
     import persistent_memory as memory
+    import system_health
 
 log = logging.getLogger(__name__)
 
@@ -114,3 +118,39 @@ def clear(store, user_id):
     if count:
         log.info("shopping status=cleared items=%d by=%s", count, user_id)
     return count
+
+
+def _valid_url(url):
+    """Shape check mirroring terminal_qr.make: plain http(s) host, no credentials."""
+    if not isinstance(url, str) or not url or len(url) > 4096:
+        return False
+    if any(char.isspace() or ord(char) < 32 or ord(char) == 127 for char in url):
+        return False
+    try:
+        parsed = urlsplit(url)
+        valid = (parsed.scheme in ("http", "https") and bool(parsed.hostname)
+                 and not parsed.username and not parsed.password)
+        _ = parsed.port  # Reject malformed ports too, without connecting anywhere.
+    except ValueError:
+        valid = False
+    return bool(valid)
+
+
+def courses_url(env=None):
+    """Tailnet URL of the /courses web mirror, or None when it cannot be built.
+
+    MINITEL_COURSES_URL (machine-local .env) overrides everything with the exact
+    URL to encode. Otherwise the address is derived from the read-only
+    `tailscale status` probe: MagicDNS name when present, else the first tailnet
+    IP, on the admin interface port. Nothing is fetched and no listener changes;
+    the page already exists on the tailnet.
+    """
+    env = os.environ if env is None else env
+    configured = env.get("MINITEL_COURSES_URL", "").strip()
+    if configured:
+        return configured if _valid_url(configured) else None
+    host = system_health.tailscale_host()
+    if not host:
+        return None
+    candidate = f"http://{host}:{mistral_settings.ADMIN_PORT}/courses"
+    return candidate if _valid_url(candidate) else None
