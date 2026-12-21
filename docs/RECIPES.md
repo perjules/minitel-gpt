@@ -206,3 +206,34 @@ Maintenance counts, and confirm no recipe text enters automatic learning.
   ne rétrograde pas les données ni le schéma 4.
 - Validation physique Minitel, téléphone tailnet et qualité modèle réel : différée
   au propriétaire (voir Validation ci-dessus).
+
+## Déploiement — 21 décembre 2026 (fix/recipes-console)
+
+- Branche source : `fix/recipes-console`, cible déployée
+  `deacee7d9c0cf77c58a1c4b1a3a3d6b3fef937f0` (correctifs console de la ronde de
+  validation physique + `:QR` courses + recherche web par niveau avec routage
+  retrieval pour la série 5).
+- Révision précédemment déployée : `4b21bf720796d4181115bf43331486bc783da1bd`
+  (intermédiaire `196f587…` déployé sur `develop` pendant la réconciliation du
+  checkout, voir rollback ci-dessous).
+- Déploiement en trois étapes documentées (`docs/RUNTIME.md`) : deux refus de
+  preflight (`Checkout differs from deployed commit`, puis `Checkout differs from
+  installed branch`) résolus par la réconciliation checkout↔runtime sur `develop`
+  (`install_runtime.sh --branch develop` → `196f587…`), puis switch de branche
+  vers `fix/recipes-console` @ `deacee7…` → `phase: "ready"`.
+- Aucune migration : schéma toujours 4, tables `recipes`/`shopping_items` présentes ;
+  sauvegarde pré-déploiement `users.pre-deploy-20261221-121737.sqlite3` (0600).
+- Profils locaux vérifiés (non réécrits) : niveau 5 `mistral-5-0-nano` effort
+  `low`, niveau 7 `mistral-5-0-flash` effort `high`.
+- Vérifications : `runtime.json` branche `fix/recipes-console`, active `deacee7…`,
+  previous `196f587…`, healthcheck 1 ; `minitel-chatgpt` et `admin-ui` actifs avec
+  démarrages propres ; `GET /courses` → 200 ; `GET /healthz` → 200 ;
+  `git fsck` propre.
+- Suite hors-ligne sur `deacee7…` depuis le Pi : 1995 tests + 400 sous-tests
+  passent ; seuls les 20 `test_real_power_dispatch_*` échouent (artefact hôte
+  connu) ; Ruff et `export_requirements --check` verts.
+- Rollback : `sudo /usr/local/sbin/minitel-runtime rollback` (cible `196f587…`,
+  branche `develop`) ; ne rétrograde pas les données ni le schéma 4.
+- Validation physique Minitel, téléphone tailnet et contrôles live Mistral
+  (citations niveaux 3/9/11, `retrieval=True` niveaux 5/7, `search_disabled` sur `:I1`)
+  : actions du propriétaire.
