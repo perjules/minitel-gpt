@@ -36,8 +36,8 @@ return to ordinary conversation first.
 |---|---|---|---|---|
 | 1 | Économique | `mistral-small-2603` | `none` | 0.2 |
 | 3 | Simple | `mistral-small-2603` | `high` | 0.2 |
-| 5 | Normal | `mistral-medium-3-5` | `none` | 0.2 |
-| 7 | Avancé | `mistral-medium-3-5` | `high` | 0.2 |
+| 5 | Normal | `mistral-5-0-nano` | `low` | 0.2 |
+| 7 | Avancé | `mistral-5-0-flash` | `high` | 0.2 |
 | 9 | Maximum | `mistral-large-4-0` | `high` | 0.2 |
 | 11 | Débridé | `mistral-large-4-0` | `high` | 1.1 |
 
@@ -45,6 +45,9 @@ Reviewed against Mistral's official documentation on 12 November 2026:
 
 - [Reasoning](https://docs.mistral.ai/inference/conversations/reasoning): Small 4
   and Medium 3.5 accept `none/high`; Large 4 accepts `low/medium/high`, not `none`.
+  Mistral 5 Nano (`mistral-5-0-nano`) and Mistral 5 Flash (`mistral-5-0-flash`)
+  accept `low/high/max`, not `none/medium` (confirmed against the API on
+  21 December 2026).
   Conversations accepts reasoning in `completion_args`. Explicit model versions
   avoid silently changing reasoning capabilities behind a `latest` alias.
 - [Chat API](https://docs.mistral.ai/api/endpoint/chat) recommends 0–0.7, which is

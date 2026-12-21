@@ -18,6 +18,10 @@ REASONING_MODELS = {
         for model in ("mistral-large-4", "mistral-large-4-0")
     },
     **{
+        model: ("low", "high", "max")
+        for model in ("mistral-5-0-nano", "mistral-5-0-flash")
+    },
+    **{
         model: ("none", "high")
         for model in (
             "mistral-small-latest",
@@ -28,6 +32,22 @@ REASONING_MODELS = {
         )
     },
 }
+
+
+# Mistral 5 Nano/Flash derive sampling temperature from reasoning_effort; the API
+# rejects any other explicit temperature (error 3051), so it must be omitted.
+REASONING_TEMPERATURE_MODELS = frozenset({"mistral-5-0-nano", "mistral-5-0-flash"})
+
+# Mistral 5 Nano/Flash reject builtin connectors such as web_search (error 3004).
+NO_BUILTIN_CONNECTORS = frozenset({"mistral-5-0-nano", "mistral-5-0-flash"})
+
+
+def temperature_controlled(model):
+    return model in REASONING_TEMPERATURE_MODELS
+
+
+def supports_builtin_connectors(model):
+    return model not in NO_BUILTIN_CONNECTORS
 
 
 class SettingsError(ValueError):

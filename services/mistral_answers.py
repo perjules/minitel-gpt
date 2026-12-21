@@ -10,11 +10,11 @@ from urllib.parse import urlsplit
 import requests
 
 try:
-    from . import answer_diagnostics, intelligence
+    from . import answer_diagnostics, intelligence, mistral_settings
 except ImportError:
     import answer_diagnostics
 
-    from services import intelligence
+    from services import intelligence, mistral_settings
 
 URL = "https://api.mistral.ai/v1/conversations"
 PROMPT_FILE = Path(__file__).resolve().parent.parent / "config" / "factual_prompt.txt"
@@ -244,6 +244,8 @@ def answer(history, language, key, model, web_search=True, timeout=60, knowledge
         payload["completion_args"].update(profile.completion_args())
         if profile.reasoning_effort not in ("", "none"):
             payload["completion_args"]["max_tokens"] = 8192
+        if not mistral_settings.supports_builtin_connectors(profile.model):
+            payload["tools"] = []  # e.g. Mistral 5 Nano/Flash reject web_search (3004)
     started = time.monotonic()
     status, result = "api_error", None
     try:

@@ -144,10 +144,27 @@ def test_actual_api_payload_per_level(dial, monkeypatch, level):
     payload = post.call_args.kwargs['json']
     selected = intelligence.defaults()[level]
     assert payload['model'] == selected.model
-    assert payload['completion_args']['temperature'] == selected.temperature
+    if mistral_settings.temperature_controlled(selected.model) and selected.reasoning_effort:
+        assert 'temperature' not in payload['completion_args']
+    else:
+        assert payload['completion_args']['temperature'] == selected.temperature
     assert payload['completion_args']['reasoning_effort'] == selected.reasoning_effort
     assert 'top_p' not in payload['completion_args']
     assert payload['tools'] == [] and history == original
+
+
+@pytest.mark.parametrize('level', (5, 7))
+def test_mistral5_profiles_omit_temperature_and_builtin_tools(dial, monkeypatch, level):
+    dial.set_level(level)
+    post = Mock(return_value=response())
+    monkeypatch.setattr(mistral_answers.requests, 'post', post)
+    mistral_answers.answer([{'role': 'user', 'content': 'Bonjour'}], 'fr', 'synthetic', 'base', True,
+                         profile=dial.resolve())
+    payload = post.call_args.kwargs['json']
+    selected = dial.resolve()
+    assert mistral_settings.temperature_controlled(selected.model)
+    assert 'temperature' not in payload['completion_args']
+    assert payload['tools'] == []  # Mistral 5 series rejects builtin connectors (API 3004)
 
 
 @pytest.mark.parametrize('status,field,retry', [(422, 'temperature', True), (400, 'reasoning_effort', True),
@@ -367,7 +384,10 @@ def test_each_level_appends_its_approved_prompt_to_public_request(dial, monkeypa
                                           'fr', dial.resolve().model, False)['instructions']
     assert payload['instructions'] == base + '\n\n' + suffix
     assert payload['model'] == dial.resolve().model
-    assert payload['completion_args']['temperature'] == dial.resolve().temperature
+    if mistral_settings.temperature_controlled(dial.resolve().model) and dial.resolve().reasoning_effort:
+        assert 'temperature' not in payload['completion_args']
+    else:
+        assert payload['completion_args']['temperature'] == dial.resolve().temperature
     assert 'FACTUAL AND OPERATIONAL RULES' in payload['instructions']
     if level == 11:
         assert '80 à 140 mots' in suffix

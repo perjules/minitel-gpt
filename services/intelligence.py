@@ -21,16 +21,22 @@ class Profile:
     temperature: float
 
     def completion_args(self):
-        return {"temperature": self.temperature,
-                **({"reasoning_effort": self.reasoning_effort} if self.reasoning_effort else {})}
+        args = {}
+        # Models whose temperature follows reasoning_effort reject an explicit
+        # temperature (API error 3051); omit it when an effort is requested.
+        if not (self.reasoning_effort and mistral_settings.temperature_controlled(self.model)):
+            args["temperature"] = self.temperature
+        if self.reasoning_effort:
+            args["reasoning_effort"] = self.reasoning_effort
+        return args
 
 
 def defaults():
     return {level: Profile(model, effort, temperature) for level, model, effort, temperature in (
         (1, "mistral-small-2603", "none", .2),
         (3, "mistral-small-2603", "high", .2),
-        (5, "mistral-medium-3-5", "none", .2),
-        (7, "mistral-medium-3-5", "high", .2),
+        (5, "mistral-5-0-nano", "low", .2),
+        (7, "mistral-5-0-flash", "high", .2),
         (9, "mistral-large-4-0", "high", .2),
         (11, "mistral-large-4-0", "high", 1.1),
     )}
