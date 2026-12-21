@@ -68,8 +68,10 @@ try:
         model_catalogue,
         pronote,
         pronote_answers,
+        recipes,
         rose,
         rose_config,
+        shopping,
         storage_health,
         system_health,
         user_registry,
@@ -101,8 +103,10 @@ except ImportError:
     import model_catalogue
     import pronote
     import pronote_answers
+    import recipes
     import rose
     import rose_config
+    import shopping
     import storage_health
     import system_health
     import user_registry
@@ -282,7 +286,7 @@ def no_cache(response):
     if not request.path.startswith("/assets/"):
         response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
         response.headers["Pragma"] = "no-cache"
-    if request.path.startswith(("/services/gmail", "/maintenance/memory", "/maintenance/sessions")):
+    if request.path.startswith(("/services/gmail", "/maintenance/memory", "/maintenance/sessions", "/courses")):
         response.headers["Referrer-Policy"] = "no-referrer"
     return response
 
@@ -1105,6 +1109,11 @@ hr{border:none;border-top:1px solid var(--border);margin:16px 0}
     </form>{% endif %}
     <a class="btn btn-s" href="{{service.url}}">{{'Ouvrir' if service.private else 'Configurer'}}</a>
   </div>{% endfor %}</div>
+  <div class=block><h2>Recettes & Courses</h2>
+    {% if household_counts %}<p class=sub>{{household_counts[0]}} recette(s) au registre · {{household_counts[1]}} article(s) à acheter</p>
+    {% else %}<p class=sub>Compteurs indisponibles (stockage inaccessible).</p>{% endif %}
+    <a class="btn btn-s" href="/courses">Ouvrir la liste de courses</a>
+  </div>
 </section>
 <section class="panel {{'active' if section=='maintenance'}}" id=maintenance>
   <div class=block><h2>Terminal / clavier</h2>
@@ -1423,6 +1432,109 @@ def health():
     return jsonify(ok=True)
 
 
+COURSES_HTML = """<!DOCTYPE html><html lang=fr><head><meta charset=UTF-8>
+<meta name=viewport content="width=device-width,initial-scale=1"><title>Courses - MinitelGPT</title>
+<link rel=icon type=image/png sizes=32x32 href=/assets/favicon-32.png>
+<style>body{background:#1b1b1f;color:#e6e6e6;font-family:'Courier New',monospace;max-width:520px;margin:0 auto;padding:14px}
+h1{font-size:1.15em;color:#4ecdc4;letter-spacing:.05em}h2{font-size:.95em;color:#9a9aa2;margin:18px 0 6px}
+ul{list-style:none;padding:0}li{background:#26262b;border:1px solid #3a3a42;border-radius:8px;padding:10px;margin:6px 0;display:flex;align-items:center;gap:10px}
+li.done{opacity:.5}li.done .lab{text-decoration:line-through}.lab{flex:1;word-break:break-word}.q{color:#4ecdc4}
+form{margin:0}.add{display:flex;gap:6px;margin:12px 0 4px}
+input[type=text]{padding:10px;background:#1b1b1f;border:1px solid #4ecdc4;color:#e6e6e6;border-radius:6px;font-size:16px;box-sizing:border-box;min-width:0}
+.add input[name=label]{flex:1}.add input[name=quantity]{width:72px}
+button{padding:10px 12px;background:#4ecdc4;color:#06201d;border:none;border-radius:6px;font-weight:bold;cursor:pointer;font-size:1em}
+button.tick{background:#26262b;color:#4ecdc4;border:1px solid #4ecdc4;min-width:44px}
+button.clear{background:none;color:#ff5b5b;border:1px solid #ff5b5b;margin-top:18px}.empty{opacity:.6}</style></head><body>
+<h1>LISTE DE COURSES</h1>
+<form class=add method=POST action=/courses/add><input type=hidden name=csrf value="{{csrf_token()}}">
+<input type=text name=label placeholder="Ajouter un article" maxlength=200 required autocomplete=off>
+<input type=text name=quantity placeholder="Qte" maxlength=60 autocomplete=off><button>AJOUTE</button></form>
+<h2>A acheter</h2>
+{% if to_buy %}<ul>{% for it in to_buy %}<li><form method=POST action="/courses/toggle/{{it.id}}"><input type=hidden name=csrf value="{{csrf_token()}}"><button class=tick>[ ]</button></form><span class=lab>{{it.label}}{% if it.quantity %} <span class=q>{{it.quantity}}</span>{% endif %}</span></li>{% endfor %}</ul>{% else %}<p class=empty>(rien à acheter)</p>{% endif %}
+<h2>Déjà achetés</h2>
+{% if bought %}<ul>{% for it in bought %}<li class=done><form method=POST action="/courses/toggle/{{it.id}}"><input type=hidden name=csrf value="{{csrf_token()}}"><button class=tick>[X]</button></form><span class=lab>{{it.label}}{% if it.quantity %} <span class=q>{{it.quantity}}</span>{% endif %}</span></li>{% endfor %}</ul>{% else %}<p class=empty>(rien coché)</p>{% endif %}
+{% if to_buy or bought %}<form method=POST action=/courses/clear><input type=hidden name=csrf value="{{csrf_token()}}"><button class=clear>VIDER LA LISTE</button></form>{% endif %}
+</body></html>"""
+
+COURSES_PIN_HTML = """<!DOCTYPE html><html lang=fr><head><meta charset=UTF-8>
+<meta name=viewport content="width=device-width,initial-scale=1"><title>Courses - MinitelGPT</title>
+<style>body{background:#1b1b1f;color:#e6e6e6;font-family:'Courier New',monospace;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0}
+.box{background:#26262b;border:1px solid #3a3a42;border-radius:12px;padding:28px;width:300px;text-align:center}
+input{width:100%;padding:12px;background:#1b1b1f;border:1px solid #4ecdc4;color:#e6e6e6;border-radius:6px;text-align:center;letter-spacing:.3em;box-sizing:border-box;font-size:18px}
+button{width:100%;margin-top:12px;padding:12px;background:#4ecdc4;color:#06201d;border:none;border-radius:6px;font-weight:bold;cursor:pointer;font-size:1em}.err{color:#ff5b5b;margin-top:10px}</style></head><body>
+<div class=box><p>LISTE DE COURSES</p>
+<form method=POST action=/courses/unlock><input type=hidden name=csrf value="{{csrf_token()}}"><input type=password name=pin inputmode=numeric placeholder="PIN" autofocus><button>Entrer</button></form>
+{% if error %}<div class=err>{{error}}</div>{% endif %}</div></body></html>"""
+
+
+def _courses_pin():
+    return os.getenv("MINITEL_COURSES_PIN", "")
+
+
+def _courses_locked():
+    return bool(_courses_pin()) and not session.get("courses_unlocked")
+
+
+def _courses_csrf_valid():
+    # The global hook skips CSRF for anonymous sessions; this public tailnet
+    # route enforces its own token per the app's existing pattern.
+    expected = session.get("csrf_token", "")
+    token = request.form.get("csrf", "")
+    return bool(expected) and hmac.compare_digest(token.encode(errors="replace"), expected.encode())
+
+
+@app.route("/courses")
+def courses_page():
+    if _courses_locked():
+        return render_template_string(COURSES_PIN_HTML, error=None)
+    rows = shopping.items(inspection_store())
+    return render_template_string(COURSES_HTML,
+                                  to_buy=[r for r in rows if not r["checked_at"]],
+                                  bought=[r for r in rows if r["checked_at"]])
+
+
+@app.route("/courses/unlock", methods=["POST"])
+def courses_unlock():
+    if not _courses_csrf_valid():
+        abort(403)
+    pin = _courses_pin()
+    if pin and hmac.compare_digest(request.form.get("pin", "").encode(errors="replace"), pin.encode()):
+        session["courses_unlocked"] = True
+        return redirect(url_for("courses_page"))
+    return render_template_string(COURSES_PIN_HTML, error="PIN incorrect"), 403
+
+
+@app.route("/courses/add", methods=["POST"])
+def courses_add():
+    if _courses_locked() or not _courses_csrf_valid():
+        abort(403)
+    try:
+        shopping.add(inspection_store(), request.form.get("label", ""),
+                     request.form.get("quantity", "") or None, None, None)
+    except memory_session.memory.MemoryProblem as error:
+        abort(400, str(error))
+    return redirect(url_for("courses_page"))
+
+
+@app.route("/courses/toggle/<int:item_id>", methods=["POST"])
+def courses_toggle(item_id):
+    if _courses_locked() or not _courses_csrf_valid():
+        abort(403)
+    try:
+        shopping.toggle(inspection_store(), item_id, None)
+    except memory_session.memory.MemoryProblem as error:
+        abort(404, str(error))
+    return redirect(url_for("courses_page"))
+
+
+@app.route("/courses/clear", methods=["POST"])
+def courses_clear():
+    if _courses_locked() or not _courses_csrf_valid():
+        abort(403)
+    shopping.clear(inspection_store(), None)
+    return redirect(url_for("courses_page"))
+
+
 @app.route("/login", methods=["GET", "POST"])
 def login():
     error = None
@@ -1448,6 +1560,15 @@ def logout():
     discard_journal(session.get("private_journal"))
     session.clear()
     return redirect(url_for("login"))
+
+def _household_counts():
+    """Best-effort recipe/shopping counts for the services card; None if storage is down."""
+    try:
+        store = inspection_store()
+        return recipes.count_recipes(store), shopping.count_open(store)
+    except Exception:  # noqa: BLE001 - a display count must never break the admin page.
+        return None
+
 
 @app.route("/")
 @require_login
@@ -1495,6 +1616,7 @@ def index():
         dial_prompt_revisions={n: intelligence.prompt_revision(text) for n, text in dial_prompts.items()},
         dial_profiles=dial_profiles, dial_indicator=intelligence.indicator(), dial_wheel_enabled=dial_wheel_enabled,
         dial_labels=intelligence.LABELS, dial_error=dial_error, service_cards=service_cards(), journal=journal, lines=lines,
+        household_counts=_household_counts(),
         diagnostic_log=recent_log if journal == "chatgpt" and lines == 40 else log_tail(journal, lines), provision_status=svc_status("wifi-manager"),
         previous=previous_release(), branch_preview=session.get("branch_preview"),
         checked_at=session.get("update_checked_at", "jamais"), section=section, presets=presets, knowledge=all_knowledge(),
