@@ -62,6 +62,29 @@ def tailscale():
         return UNAVAILABLE
 
 
+def tailscale_host():
+    """This machine's tailnet host (MagicDNS name, else first tailnet IP) or None.
+
+    Read-only probe with the same bounded command helper as the other health
+    probes; never raises, never reaches the public internet.
+    """
+    try:
+        status = json.loads(command("tailscale", "status", "--json"))
+    except (ValueError, TypeError):
+        return None
+    if not isinstance(status, dict) or status.get("BackendState") != "Running":
+        return None
+    name = (status.get("Self") or {}).get("DNSName")
+    if isinstance(name, str) and name.strip("."):
+        return name.strip(".")
+    addresses = status.get("TailscaleIPs")
+    if isinstance(addresses, list):
+        for address in addresses:
+            if isinstance(address, str) and address:
+                return address
+    return None
+
+
 def deployment(path):
     try:
         status = json.loads(Path(path).read_text())

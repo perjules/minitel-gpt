@@ -74,9 +74,10 @@ CHEF_INSTRUCTIONS = (
 )
 CHEF_RULES = (
     ". If the user asks a question about the recipe or the current step, answer in "
-    "plain text of at most 800 characters, concise and practical. If the user asks "
-    "to replace/ substitute an ingredient, respond with ONLY a JSON object with "
-    "exactly two keys: substitutions (an array of objects each with exactly index "
+    "plain text of at most 800 characters, concise and practical: no JSON, no code "
+    "fences, no markup. If the user asks to replace/ substitute an ingredient, respond "
+    "with ONLY a raw JSON object (no code fences, no surrounding text) with exactly "
+    "two keys: substitutions (an array of objects each with exactly index "
     "(integer position in the ingredients array), name (string), amount (number or "
     "null), unit (string or null), note (string or null)) and explanation (string). "
     "Use the working_copy amounts when present. Never invent recipe steps or "
@@ -381,6 +382,17 @@ def apply_substitution(working_copy, substitution):
     }
 
 
+def _strip_code_fences(text):
+    """Remove one surrounding Markdown code fence (``` or ```json ... ```)."""
+    stripped = text.strip()
+    if not stripped.startswith("```"):
+        return stripped
+    lines = stripped.splitlines()[1:]
+    if lines and lines[-1].strip() == "```":
+        lines = lines[:-1]
+    return "\n".join(lines).strip()
+
+
 class Model:
     """Bounded model adapter: exactly one deadline-bounded request per call."""
 
@@ -425,18 +437,30 @@ class Model:
             )
         except GmailError:
             self._fail("api", "Chef indisponible.")
+        text = _strip_code_fences(raw)
         try:
-            data = json.loads(raw)
+            data = json.loads(text)
         except ValueError:
             data = None
-        if isinstance(data, dict) and "substitutions" in data:
-            try:
-                return normalize_substitution(data)
-            except (ValueError, TypeError):
-                self._fail("invalid_substitution", "Chef indisponible.")
-        text = raw.strip()
-        if not text:
-            self._fail("empty", "Chef indisponible.")
+        if isinstance(data, dict):
+            if "substitutions" in data:
+                try:
+                    return normalize_substitution(data)
+                except (ValueError, TypeError):
+                    self._fail("invalid_substitution", "Chef indisponible.")
+            for key in ("answer", "text", "response"):
+                value = data.get(key)
+                if isinstance(value, str) and value.strip():
+                    return value.strip()[:CHEF_TEXT_LIMIT]
+            self._fail("invalid_answer", "Chef indisponible.")
+        if isinstance(data, list):
+            # A JSON array is never a renderable chef answer.
+            self._fail("invalid_answer", "Chef indisponible.")
+        if isinstance(data, str) and data.strip():
+            return data.strip()[:CHEF_TEXT_LIMIT]
+        if not text or text.startswith(("{", "[")):
+            # Unparseable but JSON-shaped: raw model output never reaches the CRT.
+            self._fail("invalid_answer", "Chef indisponible.")
         return text[:CHEF_TEXT_LIMIT]
 
     @staticmethod
@@ -447,8 +471,12 @@ class Model:
 
 
 def recipe_keywords(text):
-    """Deterministic French/English gate for the chat recipe-proposal harness."""
+    """Deterministic French/English gate for the chat recipe-proposal harness.
+
+    Bare "four" is excluded: it is the English number and would trip ordinary
+    chat. French oven questions still match through "au/du four" or "cuisson".
+    """
     return bool(re.search(
-        r"\b(?:recette|recipes?|ingredients?|cuisson|four)\b",
+        r"\b(?:recette|recipes?|ingredients?|cuisson)\b|\b(?:au|du)\s+four\b",
         memory.normalized(text),
     ))

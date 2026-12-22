@@ -38,7 +38,7 @@ def defaults():
         (5, "mistral-5-0-nano", "low", .2),
         (7, "mistral-5-0-flash", "high", .2),
         (9, "mistral-large-4-0", "high", .2),
-        (11, "mistral-large-4-0", "high", 1.1),
+        (11, "mistral-large-4-0", "high", 1.0),
     )}
 
 

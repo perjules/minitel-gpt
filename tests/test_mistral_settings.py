@@ -43,6 +43,10 @@ def test_inheritance_and_general_tasks_ignore_gmail_overrides():
         ("mistral-small-latest", "medium", False),
         ("mistral-medium-3-5", "none", True),
         ("mistral-large-2512", "high", False),
+        ("mistral-5-0-nano", "low", True),
+        ("mistral-5-0-flash", "max", True),
+        ("mistral-5-0-flash", "medium", False),
+        ("mistral-5-0-nano", "none", False),
         ("custom-model", "", True),
         ("custom-model", "high", False),
         ("bad\nmodel", "", False),
@@ -61,6 +65,19 @@ def test_reasoning_is_validated_for_the_effective_model(model, effort, valid):
     else:
         with pytest.raises(settings.SettingsError):
             settings.resolve(env, service="gmail", draft=True)
+
+
+def test_search_is_per_level_and_keeps_the_installation_switch():
+    assert settings.search_permitted(True, 3)
+    assert settings.search_permitted(True, 11)
+    assert not settings.search_permitted(True, 1)    # :I1 never searches
+    assert not settings.search_permitted(False, 9)   # the installation switch wins
+    assert settings.search_permitted(True, None)     # no dial context
+    # The retrieval backend must itself accept the builtin connector.
+    assert settings.RETRIEVAL_MODEL == "mistral-small-2603"
+    assert settings.supports_builtin_connectors(settings.RETRIEVAL_MODEL)
+    assert not settings.supports_builtin_connectors("mistral-5-0-nano")
+    assert not settings.supports_builtin_connectors("mistral-5-0-flash")
 
 
 def test_actual_mail_tasks_use_correct_model_and_memory_stays_general(monkeypatch):
