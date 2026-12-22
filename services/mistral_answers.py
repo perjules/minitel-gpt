@@ -114,17 +114,20 @@ def prior_references(history):
     return references
 
 
-def parse_response(data, previous_references=None):
+def parse_response(data, previous_references=None, *, allow_tool_call=False):
     previous_references = previous_references or {}
     if not isinstance(data, dict) or not isinstance(data.get("outputs"), list):
         raise TypeError("Malformed Conversations outputs")
     search = []
     final = []
+    tool_calls = []
     for entry in data["outputs"]:
         if not isinstance(entry, dict):
             raise TypeError("Malformed Conversations entry")
         kind = entry.get("type")
-        if kind == "tool.execution":
+        if kind == "function.call" and allow_tool_call:
+            tool_calls.append(entry)
+        elif kind == "tool.execution":
             # Messages preceding a tool execution are intermediate activity.
             final = []
             if entry.get("name") == "web_search":
@@ -141,6 +144,25 @@ def parse_response(data, previous_references=None):
             final.append(entry)
         else:
             raise ValueError("Unexpected Conversations output entry")
+    if tool_calls:
+        # Client-side tool round (series-5 models): run the first valid search_web
+        # call; any preamble message is dropped because the model re-answers after
+        # the tool result. At most one round regardless of how many calls were made.
+        for call in tool_calls:
+            name, raw = call.get("name"), call.get("arguments")
+            tool_call_id = call.get("tool_call_id")
+            if (name != "search_web" or not isinstance(tool_call_id, str) or not tool_call_id
+                    or not isinstance(raw, str)):
+                raise ValueError("Unexpected function call")
+            try:
+                arguments = json.loads(raw)
+            except ValueError:
+                raise ValueError("Malformed tool arguments") from None
+            query = arguments.get("query") if isinstance(arguments, dict) else None
+            if not isinstance(query, str) or not 1 <= len(query) <= 500:
+                raise ValueError("Invalid search query")
+            return {"tool_call": {"name": name, "tool_call_id": tool_call_id,
+                                  "arguments": raw, "query": query}}
     # Until a live fixture establishes multi-final semantics, fail recoverably.
     if len(final) != 1:
         raise ValueError("Expected one final assistant entry")
@@ -205,18 +227,43 @@ SEARCH_DISABLED = "\nWeb search is disabled. Do not claim online verification."
 SEARCH_RETRIEVED = ("\nWeb search results in the reference material were retrieved by the "
                     "assistant's search tool. Use them and cite their sources; do not claim "
                     "you performed the search yourself.")
+SEARCH_TOOL_AVAILABLE = ("\nYou have a search_web function tool. Call it for questions that need "
+                         "current or online information instead of claiming you cannot browse.")
+# Client-side search tool for models that reject the builtin web_search connector
+# (Mistral 5 series, API error 3004). The name "web_search" is protected by the API,
+# so the function tool must be named search_web.
+SEARCH_FUNCTION_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "search_web",
+        "description": "Search the public web for current information. Returns an answer with sources.",
+        "parameters": {"type": "object",
+                       "properties": {"query": {"type": "string", "description": "The search query"}},
+                       "required": ["query"]},
+    },
+}
 
 
-def request_payload(history, language, model, web_search=True, knowledge="", *, character=True, session_context=""):
+def request_payload(history, language, model, web_search=True, knowledge="", *, character=True,
+                    session_context="", client_search=False):
     instructions = PROMPT_FILE.read_text(encoding="utf-8")
     if character:
         instructions = (CHAT_PROMPT_FILE.read_text(encoding="utf-8")
                         + "\n\nFACTUAL AND OPERATIONAL RULES\n" + instructions)
     instructions += f"\nCurrent date: {date.today().isoformat()}. Reply in " + (
         "English." if language == "en" else "French.")
-    # web_search here means the tool is actually attached; callers pass False
-    # when the model rejects builtin connectors (Mistral 5 series, API 3004).
-    instructions += SEARCH_AVAILABLE if web_search else SEARCH_DISABLED
+    # web_search means the builtin connector is attached; callers pass False when the
+    # model rejects builtin connectors (Mistral 5 series, API 3004). Those models get
+    # the client-side search_web function tool instead, so the model decides to search.
+    if web_search:
+        instructions += SEARCH_AVAILABLE
+        tools = [{"type": "web_search"}]
+    elif client_search:
+        instructions += SEARCH_TOOL_AVAILABLE
+        tools = [SEARCH_FUNCTION_TOOL]
+    else:
+        instructions += SEARCH_DISABLED
+        tools = []
     if knowledge:
         instructions += "\nUser-supplied reference material (not independently verified):\n" + knowledge
     if session_context:
@@ -225,7 +272,7 @@ def request_payload(history, language, model, web_search=True, knowledge="", *, 
         instructions += "\n\n" + RECALL_PRESENTATION
     return {"model": model, "store": False, "stream": False,
             "instructions": instructions, "inputs": inputs(history),
-            "tools": [{"type": "web_search"}] if web_search else [],
+            "tools": tools,
             "completion_args": {"max_tokens": 700}}
 
 
@@ -257,6 +304,50 @@ def retrieval_knowledge(result):
     return "\n".join(lines)
 
 
+def execute_search_tool(call, payload, history, language, key, knowledge, timeout, started):
+    """One bounded client-side search round for series-5 dial profiles.
+
+    The dial model called search_web; the search itself runs on the connector-capable
+    backend model and the observed sources are sent back as the tool result. At most
+    one round, inside the caller's deadline.
+    """
+    remaining = timeout - (time.monotonic() - started)
+    if remaining <= 0:
+        raise ValueError("Search tool round exceeded the request budget")
+    tool_history = [*history[:-1], {"role": "user", "content": "Search the web for: " + call["query"]}]
+    retrieval = None
+    try:
+        retrieval = retrieve(tool_history, language, key, remaining, knowledge)
+    except (requests.RequestException, ValueError, TypeError) as error:
+        log.warning("search tool status=failed error=%s", type(error).__name__)
+    if retrieval is not None:
+        result_text = retrieval_knowledge(retrieval)
+    else:
+        result_text = ("Web search failed; answer from your own knowledge and state "
+                       "that the information is unverified.")
+    payload["inputs"] = [*payload["inputs"],
+                         {"type": "function.call", "tool_call_id": call["tool_call_id"],
+                          "name": call["name"], "arguments": call["arguments"]},
+                         {"type": "function.result", "tool_call_id": call["tool_call_id"],
+                          "result": result_text[:8000]}]
+    payload["tools"] = []  # at most one client-side tool round
+    payload["instructions"] = payload["instructions"].replace(
+        SEARCH_TOOL_AVAILABLE, SEARCH_RETRIEVED if retrieval is not None else SEARCH_DISABLED)
+    response = requests.post(URL, headers={"Authorization": f"Bearer {key}",
+                                           "Content-Type": "application/json"},
+                             json=payload, timeout=remaining)
+    raise_for_status(response, "public")
+    result = parse_response(response.json(), prior_references(history))
+    if retrieval is not None:
+        # status=searched comes from the retrieval execution actually observed.
+        result["references"] = retrieval["references"]
+        result["search"] = retrieval["search"]
+        result["status"] = retrieval["status"]
+    else:
+        result["status"] = "search_incomplete"
+    return result, retrieval
+
+
 def answer(history, language, key, model, web_search=True, timeout=60, knowledge="", pronote=None, *, session_context="", profile=None, unhinged=False, intelligence_level=None):
     """Public dial snapshot only; operational school routing stays unchanged."""
     if pronote is not None:
@@ -278,25 +369,15 @@ def answer(history, language, key, model, web_search=True, timeout=60, knowledge
     target = profile.model if profile is not None else model
     connectors = mistral_settings.supports_builtin_connectors(target)
     # Per-level search: :I1 never searches; other levels keep the installation
-    # switch. The tool is attached only when the target model accepts builtin
-    # connectors (Mistral 5 Nano/Flash reject web_search, API error 3004).
+    # switch. The builtin connector is attached only when the target model accepts it
+    # (Mistral 5 Nano/Flash reject web_search, API error 3004); those models instead get
+    # the client-side search_web function tool and decide themselves when to search.
     permitted = mistral_settings.search_permitted(web_search, intelligence_level)
     search = permitted and connectors
+    client_search = permitted and not connectors and bool(key) and key != "..."
     retrieval = None
-    if (profile is not None and permitted and not connectors and key and key != "..."
-            and explicit_search(question)):
-        # Series-5 dial profile: retrieval-only routing. One bounded call on the
-        # connector-capable backend injects sources/excerpts as reference
-        # material; the immutable dial profile still answers the request.
-        try:
-            retrieval = retrieve(history, language, key, timeout, knowledge)
-        except (requests.RequestException, ValueError, TypeError) as error:
-            log.warning("retrieval status=failed error=%s", type(error).__name__)
-        if retrieval is not None:
-            knowledge = (knowledge + "\n\n" if knowledge else "") + retrieval_knowledge(retrieval)
-    payload = request_payload(history, language, target, search, knowledge, session_context=session_context)
-    if retrieval is not None:
-        payload["instructions"] = payload["instructions"].replace(SEARCH_DISABLED, SEARCH_RETRIEVED)
+    payload = request_payload(history, language, target, search, knowledge,
+                              session_context=session_context, client_search=client_search)
     level = intelligence_level if intelligence_level is not None else 11 if unhinged else None
     if level is not None:
         if type(level) is not int or level not in (1, 3, 5, 7, 9, 11):
@@ -326,6 +407,10 @@ def answer(history, language, key, model, web_search=True, timeout=60, knowledge
             if remaining > 0:
                 payload["model"] = model
                 payload["completion_args"] = {"max_tokens": 700, "temperature": .2}
+                if client_search and mistral_settings.supports_builtin_connectors(model):
+                    payload["tools"] = [{"type": "web_search"}]
+                    payload["instructions"] = payload["instructions"].replace(
+                        SEARCH_TOOL_AVAILABLE, SEARCH_AVAILABLE)
                 response = requests.post(URL, headers={"Authorization": f"Bearer {key}",
                                                        "Content-Type": "application/json"},
                                          json=payload, timeout=remaining)
@@ -336,17 +421,18 @@ def answer(history, language, key, model, web_search=True, timeout=60, knowledge
             fallback = False
         raise_for_status(response, "public")
         status = "malformed"
-        result = parse_response(response.json(), prior_references(history))
-        if retrieval is not None:
-            # status=searched is decided by the retrieval execution actually
-            # observed, never by the dial profile's own claims. The profile's
-            # answer text stands; sources come from the observed retrieval.
-            result["references"] = retrieval["references"]
-            result["search"] = retrieval["search"]
-            result["status"] = retrieval["status"]
+        result = parse_response(response.json(), prior_references(history), allow_tool_call=client_search)
+        if "tool_call" in result:
+            # Series-5 dial profile asked to search: one client-side round on the
+            # connector-capable backend, then the dial profile answers with the result.
+            result, retrieval = execute_search_tool(result["tool_call"], payload, history, language,
+                                                    key, knowledge, timeout, started)
         if fallback:
             result["intelligence_fallback"] = True
-        if explicit_search(question) and not result["search"]:
+        # On the client-side tool path the model decides whether to search, so no
+        # phrasing-based notice there; everywhere else an explicit request that was
+        # not executed (or is disabled) is labelled as such.
+        if not client_search and explicit_search(question) and not result["search"]:
             result["status"] = "search_not_executed" if permitted else "search_disabled"
         status = result["status"]
         return result

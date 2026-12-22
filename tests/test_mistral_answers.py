@@ -92,7 +92,7 @@ class AnswerTests(unittest.TestCase):
         self.assertNotIn("Web search is available", payload["instructions"])
         self.assertEqual(payload["tools"], [])
 
-    def test_series5_base_model_never_gets_the_tool_or_the_available_claim(self):
+    def test_series5_model_gets_the_client_side_function_tool(self):
         response = Mock()
         response.json.return_value = ordinary()
         with patch.object(engine.requests, "post", return_value=response) as post:
@@ -100,11 +100,48 @@ class AnswerTests(unittest.TestCase):
                                    "en", "test-secret", "mistral-5-0-flash", True, 12)
         post.assert_called_once()
         payload = post.call_args.kwargs["json"]
-        self.assertEqual(payload["tools"], [])
-        self.assertIn("Web search is disabled", payload["instructions"])
+        # The builtin connector is rejected (API 3004); the function tool is attached
+        # instead and the model decides whether to call it.
+        self.assertEqual(payload["tools"], [engine.SEARCH_FUNCTION_TOOL])
+        self.assertNotIn('"type": "web_search"', json.dumps(payload["tools"]))
+        self.assertIn("search_web function tool", payload["instructions"])
+        self.assertNotIn("Web search is disabled", payload["instructions"])
         self.assertNotIn("Web search is available", payload["instructions"])
-        # Permitted by the switch but impossible without the connector.
-        self.assertEqual(result["status"], "search_not_executed")
+        # The model did not call the tool, so it answered ordinarily.
+        self.assertEqual(result["status"], "ordinary")
+
+    def test_series5_tool_call_runs_one_search_round_on_the_backend(self):
+        call = {"outputs": [{"type": "function.call", "tool_call_id": "abc123",
+                             "name": "search_web",
+                             "arguments": json.dumps({"query": "Lidl Remiremont horaires"})}]}
+        responses = []
+        for body in (call, fixture(), ordinary("Horaires: lun-sam.")):
+            mock = Mock()
+            mock.status_code = 200
+            mock.json = Mock(return_value=body)
+            responses.append(mock)
+        sent = []
+        def post_spy(*args, **kwargs):
+            sent.append(copy.deepcopy(kwargs["json"]))
+            return responses[len(sent) - 1]
+        with patch.object(engine.requests, "post", side_effect=post_spy):
+            result = engine.answer([{"role": "user", "content": "Horaires du Lidl ?"}],
+                                   "fr", "test-secret", "mistral-5-0-nano", True, 30)
+        self.assertEqual(len(sent), 3)
+        first, backend, final = sent
+        self.assertEqual(first["tools"], [engine.SEARCH_FUNCTION_TOOL])
+        self.assertEqual(backend["model"], engine.mistral_settings.RETRIEVAL_MODEL)
+        self.assertEqual(backend["tools"], [{"type": "web_search"}])
+        self.assertIn("Lidl Remiremont horaires", backend["inputs"][-1]["content"])
+        self.assertEqual(final["tools"], [])
+        result_inputs = final["inputs"][-2:]
+        self.assertEqual(result_inputs[0]["type"], "function.call")
+        self.assertEqual(result_inputs[1]["type"], "function.result")
+        self.assertEqual(result_inputs[1]["tool_call_id"], "abc123")
+        self.assertIn("https://example.org/first", result_inputs[1]["result"])
+        self.assertEqual(result["status"], "searched")
+        self.assertEqual(result["text"], "Horaires: lun-sam.")
+        self.assertTrue(result["references"])
 
     def test_sources_survive_multiple_terminal_pages_and_unicode_domains(self):
         data = fixture()
