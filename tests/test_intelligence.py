@@ -1,5 +1,6 @@
 """Offline dial/controller, real terminal/editor, routing and authenticated forms."""
 import copy
+import json
 import threading
 from dataclasses import asdict
 from unittest.mock import Mock
@@ -164,10 +165,13 @@ def test_mistral5_profiles_omit_temperature_and_builtin_tools(dial, monkeypatch,
     selected = dial.resolve()
     assert mistral_settings.temperature_controlled(selected.model)
     assert 'temperature' not in payload['completion_args']
-    assert payload['tools'] == []  # Mistral 5 series rejects builtin connectors (API 3004)
-    assert post.call_count == 1  # ordinary question: no retrieval call
+    # Mistral 5 series rejects builtin connectors (API 3004): the client-side
+    # function tool is attached instead and the model decides when to search.
+    assert payload['tools'] == [mistral_answers.SEARCH_FUNCTION_TOOL]
+    assert post.call_count == 1  # ordinary question: no extra call
     assert 'Web search is available' not in payload['instructions']
-    assert 'Web search is disabled' in payload['instructions']
+    assert 'Web search is disabled' not in payload['instructions']
+    assert 'search_web function tool' in payload['instructions']
 
 
 def searched_body(text="Extraits du jour.", url="https://example.org/actu"):
@@ -180,11 +184,19 @@ def searched_body(text="Extraits du jour.", url="https://example.org/actu"):
      'usage': {'prompt_tokens': 1, 'completion_tokens': 1, 'total_tokens': 2}}
 
 
+def tool_call_body(query='dernieres nouvelles', call_id='fc_test123'):
+    return {'outputs': [
+        {'type': 'function.call', 'tool_call_id': call_id, 'name': 'search_web',
+         'arguments': json.dumps({'query': query})}]}
+
+
 @pytest.mark.parametrize('level', (5, 7))
-def test_series5_explicit_search_routes_retrieval_through_the_backend(dial, monkeypatch, level):
+def test_series5_model_tool_call_routes_search_through_the_backend(dial, monkeypatch, level):
     dial.set_level(level)
     sent = []
-    responses = iter([response(body=searched_body()), response()])
+    responses = iter([response(body=tool_call_body()),          # dial model asks to search
+                      response(body=searched_body()),            # backend executes web_search
+                      response()])                               # dial model answers with the result
 
     def post(*args, **kwargs):
         sent.append(copy.deepcopy(kwargs['json']))
@@ -192,30 +204,36 @@ def test_series5_explicit_search_routes_retrieval_through_the_backend(dial, monk
 
     monkeypatch.setattr(mistral_answers.requests, 'post', post)
     result = mistral_answers.answer(
-        [{'role': 'user', 'content': 'Recherche les dernieres nouvelles'}], 'fr', 'synthetic', 'base', True,
+        [{'role': 'user', 'content': 'Trouve les dernieres nouvelles'}], 'fr', 'synthetic', 'base', True,
         profile=dial.resolve(), intelligence_level=level)
-    assert len(sent) == 2  # one bounded retrieval call + the dial profile answer
-    retrieval, profile_payload = sent
-    assert retrieval['model'] == mistral_settings.RETRIEVAL_MODEL
-    assert retrieval['tools'] == [{'type': 'web_search'}]
-    assert 'Web search is available' in retrieval['instructions']
-    # The immutable dial profile still answers, without the connector.
-    assert profile_payload['model'] == dial.resolve().model
-    assert profile_payload['tools'] == []
-    assert 'Web search is available' not in profile_payload['instructions']
-    assert 'retrieved by the assistant' in profile_payload['instructions']
-    assert 'https://example.org/actu' in profile_payload['instructions']  # sources injected
-    # status=searched comes from the retrieval execution actually observed.
+    assert len(sent) == 3  # tool call + one bounded backend search + the dial profile answer
+    ask, backend, final = sent
+    # The immutable dial profile carries the client-side function tool, never the connector.
+    assert ask['model'] == dial.resolve().model
+    assert ask['tools'] == [mistral_answers.SEARCH_FUNCTION_TOOL]
+    assert 'search_web function tool' in ask['instructions']
+    # The search itself runs on the connector-capable backend model.
+    assert backend['model'] == mistral_settings.RETRIEVAL_MODEL
+    assert backend['tools'] == [{'type': 'web_search'}]
+    assert 'Web search is available' in backend['instructions']
+    assert 'dernieres nouvelles' in backend['inputs'][-1]['content']
+    # The tool result goes back to the dial model; at most one tool round.
+    assert final['tools'] == []
+    call, tool_result = final['inputs'][-2:]
+    assert call['type'] == 'function.call' and call['tool_call_id'] == 'fc_test123'
+    assert tool_result['type'] == 'function.result' and tool_result['tool_call_id'] == 'fc_test123'
+    assert 'https://example.org/actu' in tool_result['result']
+    # status=searched comes from the backend execution actually observed.
     assert result['status'] == 'searched'
     assert result['search'] and result['references'][0]['url'] == 'https://example.org/actu'
     assert result['text'] == 'Bonjour.'  # the dial profile's answer text stands
 
 
 @pytest.mark.parametrize('level', (5, 7))
-def test_series5_retrieval_failure_degrades_to_unexecuted_notice(dial, monkeypatch, level):
+def test_series5_search_failure_degrades_to_incomplete_notice(dial, monkeypatch, level):
     dial.set_level(level)
     sent = []
-    responses = iter([response(503), response()])
+    responses = iter([response(body=tool_call_body()), response(503), response()])
 
     def post(*args, **kwargs):
         sent.append(copy.deepcopy(kwargs['json']))
@@ -223,12 +241,12 @@ def test_series5_retrieval_failure_degrades_to_unexecuted_notice(dial, monkeypat
 
     monkeypatch.setattr(mistral_answers.requests, 'post', post)
     result = mistral_answers.answer(
-        [{'role': 'user', 'content': 'Recherche les dernieres nouvelles'}], 'fr', 'synthetic', 'base', True,
+        [{'role': 'user', 'content': 'Trouve les dernieres nouvelles'}], 'fr', 'synthetic', 'base', True,
         profile=dial.resolve(), intelligence_level=level)
-    assert len(sent) == 2
-    assert sent[1]['tools'] == []
-    assert 'Web search is available' not in sent[1]['instructions']
-    assert result['status'] == 'search_not_executed'
+    assert len(sent) == 3
+    assert sent[2]['tools'] == []
+    assert 'Web search failed' in sent[2]['inputs'][-1]['result']
+    assert result['status'] == 'search_incomplete'
 
 
 def test_level1_never_searches_even_with_the_installation_switch(dial, monkeypatch):
@@ -353,7 +371,7 @@ def test_real_dispatcher_never_calls_model_or_records_dial(dial):
                        + submitted(':INTELLIGENCE') + submitted(':INTELLIGENCE 10') + submitted('follow up'),
                        factual_reply=answer)
     assert len(seen) == 2
-    assert seen[0][1].temperature == .2 and seen[1][1].temperature == 1.1
+    assert seen[0][1].temperature == .2 and seen[1][1].temperature == 1.0
     assert [turn['content'] for turn in seen[1][0]] == ['hello', 'Bonjour', 'follow up']
     assert 'INTELLIGENCE' not in str(helper.memories[0].record.mock_calls)
     assert dial.level == 11
