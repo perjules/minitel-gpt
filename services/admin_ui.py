@@ -1435,16 +1435,35 @@ def health():
 COURSES_HTML = """<!DOCTYPE html><html lang=fr><head><meta charset=UTF-8>
 <meta name=viewport content="width=device-width,initial-scale=1"><title>Courses - MinitelGPT</title>
 <link rel=icon type=image/png sizes=32x32 href=/assets/favicon-32.png>
-<style>body{background:#1b1b1f;color:#e6e6e6;font-family:'Courier New',monospace;max-width:520px;margin:0 auto;padding:14px}
-h1{font-size:1.15em;color:#4ecdc4;letter-spacing:.05em}h2{font-size:.95em;color:#9a9aa2;margin:18px 0 6px}
-ul{list-style:none;padding:0}li{background:#26262b;border:1px solid #3a3a42;border-radius:8px;padding:10px;margin:6px 0;display:flex;align-items:center;gap:10px}
-li.done{opacity:.5}li.done .lab{text-decoration:line-through}.lab{flex:1;word-break:break-word}.q{color:#4ecdc4}
-form{margin:0}.add{display:flex;gap:6px;margin:12px 0 4px}
-input[type=text]{padding:10px;background:#1b1b1f;border:1px solid #4ecdc4;color:#e6e6e6;border-radius:6px;font-size:16px;box-sizing:border-box;min-width:0}
-.add input[name=label]{flex:1}.add input[name=quantity]{width:72px}
-button{padding:10px 12px;background:#4ecdc4;color:#06201d;border:none;border-radius:6px;font-weight:bold;cursor:pointer;font-size:1em}
-button.tick{background:#26262b;color:#4ecdc4;border:1px solid #4ecdc4;min-width:44px}
-button.clear{background:none;color:#ff5b5b;border:1px solid #ff5b5b;margin-top:18px}.empty{opacity:.6}</style></head><body>
+<style>@font-face{font-family:'Saira Stencil One';src:url('/assets/fonts/SairaStencilOne-Regular.ttf') format('truetype');font-weight:400;font-style:normal;font-display:swap}
+@font-face{font-family:'Barlow';src:url('/assets/fonts/Barlow-Regular.ttf') format('truetype');font-weight:400;font-style:normal;font-display:swap}
+@font-face{font-family:'Barlow';src:url('/assets/fonts/Barlow-Bold.ttf') format('truetype');font-weight:700;font-style:normal;font-display:swap}
+@font-face{font-family:'Share Tech Mono';src:url('/assets/fonts/ShareTechMono-Regular.ttf') format('truetype');font-weight:400;font-style:normal;font-display:swap}
+@font-face{font-family:'Patrick Hand';src:url('/assets/fonts/PatrickHand-Regular.ttf') format('truetype');font-weight:400;font-style:normal;font-display:swap}
+:root{--bg:#ede4cb;--card:#f6efdc;--recess:#e7dcbe;--fg:#2b2416;--muted:#75684e;--line:#c9bc98;--accent:#9c3a2b;--accent-fg:#f6efdc;--danger:#a03325;--ink-nb:#9c6b30;--pen:#33465e;--radius:2px;--stamp:2px 2px 0 rgba(43,36,22,.14);--stamp-strong:2px 2px 0 rgba(43,36,22,.22);--font:'Barlow','Helvetica Neue',Arial,sans-serif;--font-display:'Saira Stencil One',Impact,'Arial Black',sans-serif;--font-mono:'Share Tech Mono','Courier New',monospace;--font-hand:'Patrick Hand','Segoe Print',cursive}
+*{box-sizing:border-box}
+html{background:var(--bg)}
+body{background:var(--bg);background-image:repeating-linear-gradient(180deg,transparent 0 27px,rgba(43,36,22,.05) 27px 28px);color:var(--fg);font-family:var(--font);line-height:1.4;max-width:520px;margin:0 auto;padding:14px 14px 14px 1rem;border-left:2px solid rgba(156,58,43,.3);min-height:100vh}
+h1{font-family:var(--font-display);font-weight:400;font-size:1.4rem;letter-spacing:.04em;text-transform:uppercase;border-bottom:3px double var(--fg);padding-bottom:.35rem;margin:0 0 .75rem}
+h2{font-family:var(--font-display);font-weight:400;font-size:1rem;letter-spacing:.03em;text-transform:uppercase;margin:1.1rem 0 .4rem}
+ul{list-style:none;padding:0;margin:0}
+li{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:10px;margin:6px 0;display:flex;align-items:center;gap:10px;box-shadow:var(--stamp);position:relative}
+li.done{background:var(--recess)}
+li.done .lab{text-decoration:line-through;color:var(--muted);padding-right:76px}
+li.done::after{content:'ACHETÉ';position:absolute;top:6px;right:8px;transform:rotate(4deg);mix-blend-mode:multiply;color:var(--ink-nb);border:2px solid var(--ink-nb);box-shadow:inset 0 0 0 1px var(--ink-nb);padding:2px 7px;font-family:var(--font-mono);font-size:.62rem;font-weight:700;letter-spacing:.14em;line-height:1.2;pointer-events:none;clip-path:polygon(5px 0,calc(100% - 5px) 0,100% 5px,100% calc(100% - 5px),calc(100% - 5px) 100%,5px 100%,0 calc(100% - 5px),0 5px)}
+.lab{flex:1;word-break:break-word}
+.q{color:var(--accent);font-family:var(--font-mono);font-size:.9em}
+form{margin:0}
+.add{display:flex;gap:6px;margin:12px 0 4px}
+input[type=text]{background:var(--card);border:1px solid var(--line);border-bottom:2px dotted var(--muted);color:var(--pen);font-family:var(--font-hand);font-size:1.25rem;border-radius:var(--radius);padding:8px 10px;box-sizing:border-box;min-width:0}
+input::placeholder{color:var(--muted);opacity:.7}
+.add input[name=label]{flex:1}
+.add input[name=quantity]{width:96px;font-family:var(--font-mono);font-size:1rem;background:var(--recess)}
+button{font:inherit;font-weight:700;padding:10px 12px;background:var(--card);color:var(--fg);border:1px solid var(--line);border-radius:var(--radius);cursor:pointer;box-shadow:var(--stamp);font-size:1em}
+.add button{background:var(--accent);color:var(--accent-fg);border-color:var(--accent);box-shadow:var(--stamp-strong)}
+button.tick{background:var(--card);color:var(--fg);border:1px solid var(--line);outline:1px solid var(--line);outline-offset:2px;min-width:44px;min-height:44px;font-family:var(--font-mono)}
+button.clear{background:none;color:var(--danger);border:1px solid var(--danger);box-shadow:none;margin-top:18px}
+.empty{color:var(--muted)}</style></head><body>
 <h1>LISTE DE COURSES</h1>
 <form class=add method=POST action=/courses/add><input type=hidden name=csrf value="{{csrf_token()}}">
 <input type=text name=label placeholder="Ajouter un article" maxlength=200 required autocomplete=off>
@@ -1458,10 +1477,21 @@ button.clear{background:none;color:#ff5b5b;border:1px solid #ff5b5b;margin-top:1
 
 COURSES_PIN_HTML = """<!DOCTYPE html><html lang=fr><head><meta charset=UTF-8>
 <meta name=viewport content="width=device-width,initial-scale=1"><title>Courses - MinitelGPT</title>
-<style>body{background:#1b1b1f;color:#e6e6e6;font-family:'Courier New',monospace;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0}
-.box{background:#26262b;border:1px solid #3a3a42;border-radius:12px;padding:28px;width:300px;text-align:center}
-input{width:100%;padding:12px;background:#1b1b1f;border:1px solid #4ecdc4;color:#e6e6e6;border-radius:6px;text-align:center;letter-spacing:.3em;box-sizing:border-box;font-size:18px}
-button{width:100%;margin-top:12px;padding:12px;background:#4ecdc4;color:#06201d;border:none;border-radius:6px;font-weight:bold;cursor:pointer;font-size:1em}.err{color:#ff5b5b;margin-top:10px}</style></head><body>
+<style>@font-face{font-family:'Saira Stencil One';src:url('/assets/fonts/SairaStencilOne-Regular.ttf') format('truetype');font-weight:400;font-style:normal;font-display:swap}
+@font-face{font-family:'Barlow';src:url('/assets/fonts/Barlow-Regular.ttf') format('truetype');font-weight:400;font-style:normal;font-display:swap}
+@font-face{font-family:'Barlow';src:url('/assets/fonts/Barlow-Bold.ttf') format('truetype');font-weight:700;font-style:normal;font-display:swap}
+@font-face{font-family:'Share Tech Mono';src:url('/assets/fonts/ShareTechMono-Regular.ttf') format('truetype');font-weight:400;font-style:normal;font-display:swap}
+@font-face{font-family:'Patrick Hand';src:url('/assets/fonts/PatrickHand-Regular.ttf') format('truetype');font-weight:400;font-style:normal;font-display:swap}
+:root{--bg:#ede4cb;--card:#f6efdc;--recess:#e7dcbe;--fg:#2b2416;--muted:#75684e;--line:#c9bc98;--accent:#9c3a2b;--accent-fg:#f6efdc;--danger:#a03325;--ink-nb:#9c6b30;--pen:#33465e;--radius:2px;--stamp:2px 2px 0 rgba(43,36,22,.14);--stamp-strong:2px 2px 0 rgba(43,36,22,.22);--font:'Barlow','Helvetica Neue',Arial,sans-serif;--font-display:'Saira Stencil One',Impact,'Arial Black',sans-serif;--font-mono:'Share Tech Mono','Courier New',monospace;--font-hand:'Patrick Hand','Segoe Print',cursive}
+*{box-sizing:border-box}
+html{background:var(--bg)}
+body{background:var(--bg);background-image:repeating-linear-gradient(180deg,transparent 0 27px,rgba(43,36,22,.05) 27px 28px);color:var(--fg);font-family:var(--font);line-height:1.4;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0}
+.box{background:var(--card);border:1px solid var(--line);outline:1px solid var(--line);outline-offset:3px;border-radius:var(--radius);box-shadow:var(--stamp);padding:28px;width:300px;text-align:center}
+.box p{font-family:var(--font-display);font-weight:400;font-size:1.2rem;letter-spacing:.04em;text-transform:uppercase;border-bottom:3px double var(--fg);padding-bottom:.35rem;margin:0 0 1rem}
+input[type=password]{width:100%;padding:10px;background:var(--card);border:1px solid var(--line);border-bottom:2px dotted var(--muted);color:var(--pen);font-family:var(--font-hand);border-radius:var(--radius);text-align:center;letter-spacing:.3em;box-sizing:border-box;font-size:1.25rem}
+input::placeholder{color:var(--muted);opacity:.7}
+button{width:100%;margin-top:12px;padding:12px;background:var(--accent);color:var(--accent-fg);border:1px solid var(--accent);border-radius:var(--radius);font-weight:700;cursor:pointer;font-size:1em;box-shadow:var(--stamp-strong)}
+.err{color:var(--danger);margin-top:10px}</style></head><body>
 <div class=box><p>LISTE DE COURSES</p>
 <form method=POST action=/courses/unlock><input type=hidden name=csrf value="{{csrf_token()}}"><input type=password name=pin inputmode=numeric placeholder="PIN" autofocus><button>Entrer</button></form>
 {% if error %}<div class=err>{{error}}</div>{% endif %}</div></body></html>"""
