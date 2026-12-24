@@ -51,6 +51,7 @@ DELETE FROM events WHERE job_id IN (SELECT id FROM jobs WHERE app_id <> '$KEEP')
 DELETE FROM jobs WHERE app_id <> '$KEEP';
 DELETE FROM releases WHERE app_id <> '$KEEP';
 DELETE FROM applications WHERE id <> '$KEEP';
+COMMIT;
 VACUUM;
 SQL
 echo "remaining applications: $(sqlite3 "$DB" 'SELECT id FROM applications;')"
