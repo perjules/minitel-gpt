@@ -73,6 +73,7 @@ print(f"config updated: build_turns={config['build_turns']} build_seconds={confi
 PY
 
 echo "== Restart the supervisor and verify"
+systemctl --user -M yolo@ daemon-reload
 systemctl --user -M yolo@ start yolo.service
 listening=0
 for _ in $(seq 1 15); do
@@ -82,7 +83,11 @@ done
 [[ $listening -eq 1 ]] || { echo "FAIL: nothing listening on 8766; journalctl _UID=1001 -u yolo.service --no-pager -n 30" >&2; exit 1; }
 status=$(curl -fsS -H "Authorization: Bearer $(cat "$TOKEN")" http://127.0.0.1:8766/api/v1/status)
 echo "$status"
-echo "$status" | grep -q '"build_turns": 500' || { echo "FAIL: build_turns not active; config rejected?" >&2; exit 1; }
+echo "$status" | python3 -c "
+import json, sys
+d = json.load(sys.stdin)
+assert d.get('build_turns') == 500 and d.get('build_seconds') == 14400 and d.get('build_tokens') == 4000000, d
+" || { echo "FAIL: build limits not active; config rejected?" >&2; exit 1; }
 echo "OK: release $COMMIT live, build limits maxed (turns=500, seconds=14400, tokens=4000000)"
 echo
 echo "== Relaunch the exact lune task (original requirement, from failed job 459781abc6b4):"
